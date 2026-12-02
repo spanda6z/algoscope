@@ -126,6 +126,46 @@ class BiatecClammAdapter(DexAdapter):
             "balance_is_usd_tvl": False,
         }
 
+    async def discover_swaps(self, pool: dict[str, Any], since_round: int) -> list[dict[str, Any]]:
+        """Return confirmed direct calls to Biatec's exact swap ABI method.
+
+        The selector is from the published BiatecClammPool ARC-56 spec:
+        swap(uint64,uint64,uint64,txn,uint64,uint64,uint64)uint256.
+        Liquidity methods and provider NOOP calls are deliberately excluded.
+        """
+        app_id = int(pool["app_id"])
+        selector = bytes.fromhex("2013349e")
+        transactions = await self.indexer.get_application_transactions(app_id, int(since_round) + 1)
+        events: list[dict[str, Any]] = []
+        for txn in transactions:
+            app_call = txn.get("application-transaction", {})
+            if int(app_call.get("application-id", 0)) != app_id:
+                continue
+            args = app_call.get("application-args", [])
+            if not args:
+                continue
+            try:
+                method_selector = base64.b64decode(args[0], validate=True)
+            except (ValueError, TypeError):
+                continue
+            if method_selector[:4] != selector:
+                continue
+            confirmed_round = int(txn.get("confirmed-round", 0))
+            if confirmed_round <= int(since_round):
+                continue
+            events.append({
+                "event_type": "swap",
+                "protocol": self.name,
+                "pool_app_id": app_id,
+                "txid": str(txn.get("id", "")),
+                "confirmed_round": confirmed_round,
+                "round_time": txn.get("round-time"),
+                "sender": txn.get("sender", ""),
+                "evidence": "Confirmed pool application call matched Biatec CLAMM swap ABI selector 2013349e",
+                "amounts_verified": False,
+            })
+        return sorted(events, key=lambda event: (event["confirmed_round"], event["txid"]))
+
     async def discover_pools(self, since_round: int) -> list[dict[str, Any]]:
         """Return pools created after since_round with provider/state agreement."""
         found: list[dict[str, Any]] = []

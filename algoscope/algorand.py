@@ -22,6 +22,28 @@ class AlgorandIndexer:
             raise ValueError(f"Application {app_id} was not found by the configured Indexer")
         return application
 
+    async def get_application_transactions(self, app_id: int, min_round: int, limit: int = 1000) -> list[dict[str, Any]]:
+        """Fetch confirmed transactions that directly call an application, following pagination."""
+        transactions: list[dict[str, Any]] = []
+        next_token = None
+        async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
+            for _ in range(100):
+                params: dict[str, Any] = {
+                    "application-id": int(app_id),
+                    "min-round": max(0, int(min_round)),
+                    "limit": min(1000, max(1, int(limit))),
+                }
+                if next_token:
+                    params["next"] = next_token
+                response = await client.get(f"{self.base_url}/v2/transactions", params=params)
+                response.raise_for_status()
+                payload = response.json()
+                transactions.extend(payload.get("transactions", []))
+                next_token = payload.get("next-token")
+                if not next_token:
+                    return transactions
+        raise RuntimeError("Indexer application transaction pagination exceeded 100 pages")
+
     async def get_asset(self, asset_id: int) -> dict[str, Any]:
         payload = await self._get(f"/v2/assets/{asset_id}")
         asset = payload.get("asset")

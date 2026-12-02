@@ -81,3 +81,78 @@ async def test_pool_escrow_balances_are_raw_chain_units_not_tvl():
         "asset_id": 123, "raw_amount": 987654, "unit": "base units", "decimals": 4
     }
     assert result["balance_is_usd_tvl"] is False
+
+
+@pytest.mark.asyncio
+async def test_discover_swaps_matches_only_confirmed_biatec_swap_selector():
+    import base64
+
+    class SwapIndexer(FakeIndexer):
+        async def get_application_transactions(self, app_id, min_round):
+            assert app_id == 9001
+            assert min_round == 501
+            return [
+                {
+                    "id": "SWAP-TX",
+                    "confirmed-round": 510,
+                    "round-time": 1760000000,
+                    "sender": "TRADER",
+                    "application-transaction": {
+                        "application-id": 9001,
+                        "application-args": [base64.b64encode(bytes.fromhex("2013349e")).decode()],
+                    },
+                },
+                {
+                    "id": "ADD-LIQ-TX",
+                    "confirmed-round": 511,
+                    "application-transaction": {
+                        "application-id": 9001,
+                        "application-args": [base64.b64encode(bytes.fromhex("0440fa8f")).decode()],
+                    },
+                },
+                {
+                    "id": "OTHER-APP-TX",
+                    "confirmed-round": 512,
+                    "application-transaction": {
+                        "application-id": 9002,
+                        "application-args": [base64.b64encode(bytes.fromhex("2013349e")).decode()],
+                    },
+                },
+            ]
+
+    adapter = BiatecClammAdapter("https://algod.invalid", "", SwapIndexer())
+    events = await adapter.discover_swaps({"app_id": 9001}, 500)
+    assert len(events) == 1
+    assert events[0]["txid"] == "SWAP-TX"
+    assert events[0]["confirmed_round"] == 510
+    assert events[0]["event_type"] == "swap"
+    assert events[0]["amounts_verified"] is False
+
+
+@pytest.mark.asyncio
+async def test_discover_swaps_ignores_unconfirmed_or_old_calls():
+    import base64
+
+    class OldIndexer(FakeIndexer):
+        async def get_application_transactions(self, app_id, min_round):
+            return [
+                {
+                    "id": "OLD",
+                    "confirmed-round": 500,
+                    "application-transaction": {
+                        "application-id": 9001,
+                        "application-args": [base64.b64encode(bytes.fromhex("2013349e")).decode()],
+                    },
+                },
+                {
+                    "id": "PENDING",
+                    "confirmed-round": 0,
+                    "application-transaction": {
+                        "application-id": 9001,
+                        "application-args": [base64.b64encode(bytes.fromhex("2013349e")).decode()],
+                    },
+                },
+            ]
+
+    adapter = BiatecClammAdapter("https://algod.invalid", "", OldIndexer())
+    assert await adapter.discover_swaps({"app_id": 9001}, 500) == []
