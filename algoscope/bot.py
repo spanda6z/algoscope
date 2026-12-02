@@ -2,6 +2,8 @@ import html
 import logging
 import re
 
+import httpx
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
@@ -162,26 +164,88 @@ class AlgoScopeBot:
             return None
         return int(context.args[0])
 
+
+    async def _asset_logo_url(self, report: dict) -> str:
+        """Resolve an ASA ARC-3/direct image URL, falling back to the supplied AlgoScope banner."""
+        fallback = "https://raw.githubusercontent.com/spanda6z/algoscope/main/assets/algoscope-fallback.jpg"
+        raw = str(report.get("url") or "").strip()
+        if not raw or raw in {"—", "-"}:
+            return fallback
+
+        def resolve(uri: str) -> str | None:
+            uri = uri.strip().split("#", 1)[0]
+            if uri.startswith("ipfs://"):
+                return "https://ipfs.io/ipfs/" + uri[7:].lstrip("/")
+            if uri.startswith(("https://", "http://")):
+                return uri
+            return None
+
+        metadata_url = resolve(raw)
+        if not metadata_url:
+            return fallback
+        if raw.lower().endswith(".json") or "arc3" in raw.lower():
+            try:
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                    response = await client.get(metadata_url)
+                    response.raise_for_status()
+                    metadata = response.json()
+                image_uri = metadata.get("image") if isinstance(metadata, dict) else None
+                return resolve(str(image_uri)) if image_uri else fallback
+            except Exception:
+                log.info("Could not resolve ARC-3 image metadata; using AlgoScope fallback", exc_info=True)
+                return fallback
+        return metadata_url
+
     async def _send_scan(self, message, asset_id: int) -> None:
         report = await self.scanner.scan(asset_id)
         flags = assess_asset(report)
-        text = (
+        asset_url = f"https://allo.info/asset/{asset_id}"
+        creator = str(report.get("creator") or "")
+        creator_link = (
+            f'<a href="https://allo.info/account/{html.escape(creator, quote=True)}">Creator account</a>'
+            if creator and creator != "Unknown" else "Creator"
+        )
+        concentration = report.get("top_holder_concentration_page")
+        concentration_text = f"{concentration:.2f}%" if concentration is not None else "Unavailable"
+        caption = (
+            f"🔎 <b>AlgoScope token scan</b>\n"
             f"<b>{_fmt(report['name'])} ({_fmt(report['unit_name'])})</b>\n"
-            f"ASA ID: <code>{asset_id}</code>\n"
-            f"Creator: <code>{_fmt(report['creator'])}</code>\n"
-            f"Total supply: {_fmt(report['total'])}\n"
-            f"Decimals: {_fmt(report['decimals'])}\n"
-            f"Observed balance accounts (one page): {_fmt(report['holder_page_count'])}\n"
-            f"Top-holder concentration (observed page): "
-            f"{_fmt(round(report['top_holder_concentration_page'], 2) if report['top_holder_concentration_page'] is not None else 'Unavailable')}%\n\n"
+            f'<a href="{asset_url}">ASA {asset_id} · View on explorer</a>'
+        )
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("🌐 Token explorer", url=asset_url),
+                InlineKeyboardButton("👥 Holders", callback_data=f"holders:{asset_id}"),
+            ],
+            [
+                InlineKeyboardButton("🛡 Security", callback_data=f"security:{asset_id}"),
+                InlineKeyboardButton("📊 Full report", callback_data=f"scan:{asset_id}"),
+            ],
+        ])
+        logo_url = await self._asset_logo_url(report)
+        try:
+            await message.reply_photo(photo=logo_url, caption=caption, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        except Exception:
+            log.warning("Token logo could not be sent for ASA %s; retrying with AlgoScope fallback", asset_id, exc_info=True)
+            fallback = "https://raw.githubusercontent.com/spanda6z/algoscope/main/assets/algoscope-fallback.jpg"
+            if logo_url != fallback:
+                await message.reply_photo(photo=fallback, caption=caption, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            else:
+                raise
+
+        creator_html = f'<a href="https://allo.info/account/{html.escape(creator, quote=True)}"><code>{_fmt(creator)}</code></a>' if creator and creator != "Unknown" else "Unavailable"
+        text = (
+            f'<b><a href="{asset_url}">{_fmt(report["name"])} ({_fmt(report["unit_name"])})</a></b>\n'
+            f'<b>ASA ID:</b> <a href="{asset_url}"><code>{asset_id}</code></a>\n'
+            f'<b>Creator:</b> {creator_html}\n'
+            f'<b>Total supply:</b> {_fmt(report["total"])}\n'
+            f'<b>Decimals:</b> {_fmt(report["decimals"])}\n'
+            f'<b>Observed balance accounts (one page):</b> {_fmt(report["holder_page_count"])}\n'
+            f'<b>Top-holder concentration (observed page):</b> {concentration_text}\n\n'
             f"<b>Risk indicators</b>\n" + "\n".join(f"• {_fmt(flag)}" for flag in flags) +
             f"\n\n<i>{_fmt(report['holder_data_note'])}</i>\n"
             "<i>Risk indicators are not a safety certification. DEX liquidity is not verified.</i>"
         )
-        keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton("👥 Holders", callback_data=f"holders:{asset_id}"),
-            InlineKeyboardButton("🛡 Security", callback_data=f"security:{asset_id}"),
-        ]])
         await message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
 
     async def scan(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -198,7 +262,9 @@ class AlgoScopeBot:
         report = await self.scanner.scan(asset_id)
         lines = [f"<b>Observed holders — ASA {asset_id}</b>"]
         for i, holder in enumerate(report["top_holders"], 1):
-            lines.append(f"{i}. <code>{_fmt(holder['address'])}</code> — {_fmt(holder['amount'])} ({holder['percentage_of_observed']:.2f}% of observed balances)")
+            address = str(holder.get("address") or "")
+            account_link = f"https://allo.info/account/{html.escape(address, quote=True)}"
+            lines.append(f'{i}. <a href="{account_link}"><code>{_fmt(address)}</code></a> — {_fmt(holder["amount"])} ({holder["percentage_of_observed"]:.2f}% of observed balances)')
         lines.append("\n<i>One Indexer page only; not a complete holder ranking.</i>")
         await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
