@@ -338,7 +338,7 @@ class AlgoScopeBot:
         )
 
     async def publish_dex_swap(self, event: dict) -> None:
-        """Publish a confirmed Biatec swap-method call, without inventing trade amounts."""
+        """Publish confirmed Biatec swap calls and only independently matched transfer amounts."""
         if not self.channel_id:
             raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; swap alert remains queued")
         pool_app_id = int(event["pool_app_id"])
@@ -351,15 +351,21 @@ class AlgoScopeBot:
             f"├ Confirmed round: <code>{int(event['confirmed_round'])}</code>\\n"
             f"├ Round timestamp: <code>{_fmt(time_text)}</code>\\n"
             f"└ Sender: <code>{_fmt(event.get('sender'))}</code>\\n"
-            + (f"├ Input: <code>{int(event['input_amount'])}</code> of ASA <code>{int(event['input_asset_id'])}</code>\\n"
-               f"└ Output: <code>{int(event['output_amount'])}</code> of ASA <code>{int(event['output_asset_id'])}</code>\\n\\n"
-               if event.get("amounts_verified") else "\\n")
-            "<i>Confirmed pool application call matched the Biatec CLAMM swap ABI method. "
-            ("Verified input/output transfer amounts are shown in base units; " 
-             "no USD valuation or market volume is inferred." if event.get("amounts_verified") else
-             "Input/output transfers could not be unambiguously matched; amounts, USD value and volume are unavailable.") 
-            + "</i>"
         )
+        if event.get("amounts_verified"):
+            input_asset = "ALGO" if int(event["input_asset_id"]) == 0 else f"ASA {int(event['input_asset_id'])}"
+            output_asset = "ALGO" if int(event["output_asset_id"]) == 0 else f"ASA {int(event['output_asset_id'])}"
+            text += (
+                f"├ Input: <code>{int(event['input_amount'])}</code> {input_asset} (base units)\\n"
+                f"└ Output: <code>{int(event['output_amount'])}</code> {output_asset} (base units)\\n\\n"
+                "<i>Amounts are matched to the atomic-group input and pool inner output transfers. "
+                "No USD valuation or market volume is inferred.</i>"
+            )
+        else:
+            text += (
+                "\\n<i>Swap method call confirmed, but input/output transfers could not be "
+                "unambiguously matched. Amounts, USD value and market volume are unavailable.</i>"
+            )
         await self.application.bot.send_message(
             chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
