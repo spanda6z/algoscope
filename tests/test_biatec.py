@@ -38,6 +38,9 @@ class FakeIndexer:
     async def get_application(self, app_id):
         return {"id": app_id, "created-at-round": 500}
 
+    async def get_account_transactions(self, address, min_round):
+        return []
+
 
 @pytest.mark.asyncio
 async def test_pool_requires_matching_onchain_state_and_new_creation_round():
