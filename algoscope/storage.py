@@ -1,0 +1,101 @@
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+
+class Storage:
+    """Small SQLite persistence layer; mount a persistent Railway volume at /data."""
+
+    def __init__(self, database_path: str):
+        self.database_path = database_path
+        if database_path != ":memory:":
+            Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.database_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _initialize(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS detected_assets (
+                    asset_id INTEGER PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    creator TEXT,
+                    name TEXT,
+                    unit_name TEXT,
+                    announced_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS watchlist (
+                    asset_id INTEGER PRIMARY KEY,
+                    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
+
+    def get_setting(self, key: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO settings(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+
+    def save_detected_asset(self, asset: dict[str, Any]) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO detected_assets
+                   (asset_id, created_at, creator, name, unit_name)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (asset["asset_id"], asset.get("created_at", ""), asset.get("creator", ""),
+                 asset.get("name", ""), asset.get("unit_name", "")),
+            )
+            return cur.rowcount == 1
+
+    def get_unannounced_assets(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM detected_assets WHERE announced_at IS NULL ORDER BY asset_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def mark_announced(self, asset_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_assets SET announced_at=CURRENT_TIMESTAMP WHERE asset_id=?",
+                (asset_id,),
+            )
+
+    def add_watch(self, asset_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO watchlist(asset_id) VALUES(?)", (asset_id,))
+
+    def remove_watch(self, asset_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM watchlist WHERE asset_id=?", (asset_id,))
+
+    def get_watchlist(self) -> list[int]:
+        with self._connect() as conn:
+            return [int(r["asset_id"]) for r in conn.execute(
+                "SELECT asset_id FROM watchlist ORDER BY added_at DESC"
+            ).fetchall()]
+
+    def get_recent_assets(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM detected_assets ORDER BY asset_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(row) for row in rows]
