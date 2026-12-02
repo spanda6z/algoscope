@@ -120,7 +120,7 @@ class AlgoScopeBot:
 
         # Prefer explicit ASA ID labels when a user pastes a token report or details.
         labeled = re.findall(
-            r"(?i)\\b(?:ASA\\s*ID|asset\\s*ID)\\s*[:#=]?\\s*(\\d+)\\b",
+            r"(?i)\b(?:ASA\s*ID|asset\s*ID)\s*[:#=]?\s*(\d+)\b",
             raw,
         )
         ids = labeled or ([raw] if raw.isdigit() else [])
@@ -246,22 +246,43 @@ class AlgoScopeBot:
         if not self.channel_id:
             raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; announcement remains queued")
         asset_id = int(asset["asset_id"])
-        # Automatically assess every newly detected ASA before publishing its launch alert.
+        # Scan every detected ASA before publishing its launch alert.
         report = await self.scanner.scan(asset_id)
         flags = assess_asset(report)
-        risk_text = "\n".join(f"• {_fmt(flag)}" for flag in flags) or "No configured authority/concentration flags observed"
+        concentration = report.get("top_holder_concentration_page")
+        concentration_text = (
+            f"{concentration:.2f}%" if concentration is not None else "Unavailable"
+        )
+        def authority(key: str) -> str:
+            return (
+                "🟠 Active" if report.get(key) not in ("None / renounced", "None", "", None)
+                else "🟢 Renounced / none"
+            )
+        risk_text = "\\n".join(f"• {_fmt(flag)}" for flag in flags)
         text = (
-            f"🚀 <b>New Algorand ASA detected &amp; scanned</b>\n\n"
-            f"<b>{_fmt(report.get('name'))} ({_fmt(report.get('unit_name'))})</b>\n"
-            f"ASA ID: <code>{asset_id}</code>\n"
-            f"Creator: <code>{_fmt(report.get('creator'))}</code>\n"
-            f"Supply: {_fmt(report.get('total'))}\n\n"
-            f"<b>Initial risk indicators</b>\n{risk_text}\n\n"
-            f"<i>Automated ASA assessment only. Holder data is partial; DEX pool and liquidity are not yet verified. This is not a safety certification.</i>"
+            f"🪙 <b>{_fmt(report.get('name'))} ($" + _fmt(report.get("unit_name")) + ")</b>\\n"
+            f"└ 🟣 New Algorand ASA | ID <code>{asset_id}</code>\\n\\n"
+            f"📊 <b>Token data</b>\\n"
+            f"├ Supply  {_fmt(report.get('total'))}\\n"
+            f"├ Decimals {_fmt(report.get('decimals'))}\\n"
+            f"└ Holders  {_fmt(report.get('holder_page_count'))} observed (one page)\\n\\n"
+            f"🔒 <b>Security</b>\\n"
+            f"├ Manager  {authority('manager')}\\n"
+            f"├ Freeze   {authority('freeze')}\\n"
+            f"├ Clawback {authority('clawback')}\\n"
+            f"└ Top-holder concentration {concentration_text}\\n\\n"
+            f"⚠️ <b>Risk indicators</b>\\n{risk_text}\\n\\n"
+            f"👤 Creator: <code>{_fmt(report.get('creator'))}</code>\\n"
+            f"🆔 ASA ID: <code>{asset_id}</code>\\n\\n"
+            f"<i>{_fmt(report.get('holder_data_note'))} "
+            "Market price, volume, market cap and DEX liquidity are not currently verified. "
+            "Risk indicators are not a safety certification.</i>"
         )
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton("🔎 Full token report", callback_data=f"scan:{asset_id}"),
             InlineKeyboardButton("🛡 Authority settings", callback_data=f"security:{asset_id}"),
+        ], [
+            InlineKeyboardButton("👥 Holders", callback_data=f"holders:{asset_id}"),
         ]])
         await self.application.bot.send_message(
             chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
