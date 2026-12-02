@@ -28,18 +28,7 @@ async def main() -> None:
     storage = Storage(settings.database_path)
     indexer = AlgorandIndexer(settings.indexer_url, settings.indexer_token)
     scanner = AssetScanner(indexer, settings.max_holders_to_display, settings.holder_page_limit)
-    bot = AlgoScopeBot(
-        settings.telegram_bot_token,
-        settings.telegram_channel_id,
-        settings.telegram_channel_url,
-        scanner,
-        storage,
-        indexer,
-    )
-    watcher = AssetLaunchWatcher(indexer, storage, bot.publish_launch, settings.launch_poll_interval)
-    watcher_task = asyncio.create_task(watcher.run(), name="asa-launch-watcher")
-    dex_watcher = None
-    dex_task = None
+    dex_adapter = None
     if settings.dex_monitoring_enabled:
         dex_adapter = BiatecClammAdapter(
             settings.algod_url,
@@ -47,6 +36,20 @@ async def main() -> None:
             indexer,
             settings.biatec_pool_provider_app_id,
         )
+    bot = AlgoScopeBot(
+        settings.telegram_bot_token,
+        settings.telegram_channel_id,
+        settings.telegram_channel_url,
+        scanner,
+        storage,
+        indexer,
+        dex_adapter=dex_adapter,
+    )
+    watcher = AssetLaunchWatcher(indexer, storage, bot.publish_launch, settings.launch_poll_interval)
+    watcher_task = asyncio.create_task(watcher.run(), name="asa-launch-watcher")
+    dex_watcher = None
+    dex_task = None
+    if settings.dex_monitoring_enabled:
         dex_watcher = BiatecPoolWatcher(
             dex_adapter, storage, bot.publish_dex_pool, settings.launch_poll_interval
         )
