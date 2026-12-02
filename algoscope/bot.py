@@ -77,9 +77,16 @@ class AlgoScopeBot:
         )
 
     async def status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        dex_status = (
+            "Biatec CLAMM pool and swap-event monitoring is enabled; transfer amounts are shown "
+            "only when the atomic-group evidence is unambiguous."
+            if self.dex_adapter is not None else
+            "DEX monitoring is disabled."
+        )
         await update.effective_message.reply_text(
             "AlgoScope is running. Automatic ASA discovery and token assessment are enabled. "
-            "DEX pool/liquidity verification is still under development.",
+            + dex_status
+            + " USD pricing, market volume and protocol-adjusted liquidity depth are not verified.",
             reply_markup=_menu(),
         )
 
@@ -95,7 +102,14 @@ class AlgoScopeBot:
             items = self.storage.get_watchlist()
             await query.message.reply_text("Your watchlist: " + (", ".join(map(str, items)) if items else "empty"), reply_markup=_menu())
         elif data == "status":
-            await query.message.reply_text("AlgoScope is running. Automatic ASA discovery is enabled; DEX pool verification is in development.", reply_markup=_menu())
+            dex_status = (
+                "Biatec CLAMM pool and swap-event monitoring is enabled."
+                if self.dex_adapter is not None else "DEX monitoring is disabled."
+            )
+            await query.message.reply_text(
+                "AlgoScope is running. Automatic ASA discovery is enabled. " + dex_status,
+                reply_markup=_menu(),
+            )
         elif data == "help":
             await query.message.reply_text("New launches are scanned automatically. You can also send an ASA ID to inspect it, or use /help for commands.", reply_markup=_menu())
         elif data.startswith("scan:"):
