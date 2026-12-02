@@ -24,11 +24,11 @@ ASA scanner   ASA launch watcher
    |             |
    +------+------+
           |
-   DEX adapter layer (Tinyman, Pact, Humble, Biatec)
+   Biatec CLAMM adapter (enabled by production flag)
           |
-   Risk / evidence engine
+   Evidence validation + durable event queue
           |
-   PostgreSQL + Telegram bot + public channel
+   SQLite on persistent Railway volume + Telegram bot/channel
 ```
 
 ## DEX coverage plan
@@ -45,7 +45,22 @@ Aggregators are not counted as separate liquidity venues; doing so would double-
 
 ## Current implementation status
 
-This repository is the initial application scaffold. ASA lookup and basic ASA-creation polling are the first implementation targets. DEX adapters must be validated against each protocol's current contracts/API before they are enabled; the bot must never invent pool liquidity, volume, prices, or launch data.
+### Available
+- Public Telegram ASA scanner and launch watcher.
+- Biatec CLAMM pool discovery from the provider's on-chain registry, cross-checked against pool global state and Indexer creation round.
+- Biatec swap-method monitoring for confirmed pool application calls.
+- Swap input/output amounts are published only when the atomic-group input transfer and pool inner output transfer can be matched unambiguously. Otherwise the alert reports the method call and leaves amounts unavailable.
+- Pool escrow snapshots are raw account holdings only; they are not protocol-adjusted reserves, liquidity depth, or USD TVL.
+- Durable pending announcements and per-pool round cursors are stored in SQLite. Production storage is mounted at `/data/algoscope.db` on a Railway persistent volume.
+- DEX monitoring is controlled by `DEX_MONITORING_ENABLED`; the production worker is configured with it enabled.
+
+### Not yet available
+- Tinyman and Pact live adapters.
+- Independently verified USD pricing, market cap, volume, liquidity depth, or pool reserve calculations.
+- Full swap decoding for all Biatec transaction patterns. Unmatched groups remain unverified and are never assigned guessed amounts.
+- Automated trading (out of scope for Release 1).
+
+A Telegram swap alert is evidence of a confirmed Biatec swap-method invocation. Amounts are stronger evidence only when the associated transfers match the same atomic group and pool escrow. Aggregators are not counted as independent venues.
 
 ## Quick start
 
@@ -81,4 +96,6 @@ See [.env.example](.env.example). The public bot should be added as an administr
 
 ## Deployment
 
-Designed for a persistent Railway worker. Configure environment variables in Railway, then deploy from the `main` branch. Do not commit `.env`, bot tokens, API keys, or database credentials.
+Designed for a persistent Railway worker. Mount a Railway volume at `/data` and set `DATABASE_PATH=/data/algoscope.db`; the production AlgoScope worker now has this mount. Configure `DEX_MONITORING_ENABLED=true` only when the worker is intended to run Biatec discovery and swap polling. Deploy from the `main` branch. Do not commit `.env`, bot tokens, API keys, or database credentials.
+
+The worker is a long-running process. Check the Railway deployment and runtime logs after changes; a successful image build alone does not prove the Telegram watcher is online.
