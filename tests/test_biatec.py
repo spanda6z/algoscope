@@ -40,3 +40,44 @@ async def test_skips_pool_when_global_state_disagrees_with_provider_box():
         return {"params": {"global-state": [{"key": "YQ==", "value": {"type": 2, "uint": 9}}, {"key": "Yg==", "value": {"type": 2, "uint": 123}}]}}
     adapter._algod_get = fake_algod_get
     assert await adapter.discover_pools(0) == []
+
+
+@pytest.mark.parametrize("app_id", [1, 9001, 3074197785])
+def test_application_address_is_deterministic_and_valid_base32(app_id):
+    from algoscope.dex.biatec import application_address
+    address = application_address(app_id)
+    assert len(address) == 58
+    assert address == application_address(app_id)
+    assert set(address) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+
+
+def test_application_address_rejects_invalid_ids():
+    from algoscope.dex.biatec import application_address
+    with pytest.raises(ValueError):
+        application_address(0)
+    with pytest.raises(ValueError):
+        application_address(2**64)
+
+
+@pytest.mark.asyncio
+async def test_pool_escrow_balances_are_raw_chain_units_not_tvl():
+    class BalanceIndexer(FakeIndexer):
+        async def get_asset(self, asset_id):
+            return {"params": {"decimals": 4}}
+
+    adapter = BiatecClammAdapter("https://algod.invalid", "", BalanceIndexer())
+    async def fake_algod_get(path, params=None):
+        assert path.startswith("/v2/accounts/")
+        return {"account": {
+            "amount": 2_500_000,
+            "assets": [{"asset-id": 123, "amount": 987654}],
+        }}
+    adapter._algod_get = fake_algod_get
+    result = await adapter.get_pool_escrow_balances({"app_id": 9001, "asset_a": 0, "asset_b": 123})
+    assert result["escrow_balance_a"] == {
+        "asset_id": 0, "raw_amount": 2_500_000, "decimals": 6, "unit": "microAlgos"
+    }
+    assert result["escrow_balance_b"] == {
+        "asset_id": 123, "raw_amount": 987654, "unit": "base units", "decimals": 4
+    }
+    assert result["balance_is_usd_tvl"] is False
