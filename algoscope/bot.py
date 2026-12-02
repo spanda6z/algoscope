@@ -1,8 +1,11 @@
 import html
 import logging
-from telegram import Update
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import (
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+)
 
 from .algorand import AlgorandIndexer
 from .risk import assess_asset
@@ -14,6 +17,16 @@ log = logging.getLogger(__name__)
 
 def _fmt(value: object) -> str:
     return html.escape(str(value if value not in (None, "") else "Unavailable"))
+
+
+def _menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔎 Scan an ASA", callback_data="scan_prompt"),
+         InlineKeyboardButton("🆕 New launches", callback_data="new")],
+        [InlineKeyboardButton("📋 Watchlist", callback_data="watchlist"),
+         InlineKeyboardButton("ℹ️ Status", callback_data="status")],
+        [InlineKeyboardButton("❓ Help", callback_data="help")],
+    ])
 
 
 class AlgoScopeBot:
@@ -36,16 +49,19 @@ class AlgoScopeBot:
         self.application.add_handler(CommandHandler("unwatch", self.unwatch))
         self.application.add_handler(CommandHandler("watchlist", self.watchlist))
         self.application.add_handler(CommandHandler("new", self.new))
+        self.application.add_handler(CallbackQueryHandler(self.on_button))
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(
             "Welcome to AlgoScope — Algorand token intelligence.\n\n"
-            "Use /scan <ASA_ID> to inspect an Algorand Standard Asset.\n"
-            "Use /help to see all commands."
+            "New ASAs are detected and scanned automatically. You do not need to run /scan. "
+            "Use the buttons below to explore the bot.",
+            reply_markup=_menu(),
         )
 
     async def help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(
+            "Choose an action with the buttons below, or use these commands:\n"
             "/scan <ASA_ID> — token report\n"
             "/holders <ASA_ID> — observed top holders\n"
             "/security <ASA_ID> — authority settings\n"
@@ -53,14 +69,47 @@ class AlgoScopeBot:
             "/unwatch <ASA_ID> — remove from watchlist\n"
             "/watchlist — list watched assets\n"
             "/new — recently detected ASAs\n"
-            "/status — service status"
+            "/status — service status",
+            reply_markup=_menu(),
         )
 
     async def status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(
-            "AlgoScope bot is running. ASA indexer: configured. "
-            "DEX pool monitoring: adapter integration is under development."
+            "AlgoScope is running. Automatic ASA discovery and token assessment are enabled. "
+            "DEX pool/liquidity verification is still under development.",
+            reply_markup=_menu(),
         )
+
+    async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        data = query.data or ""
+        if data == "scan_prompt":
+            await query.message.reply_text("Send the ASA ID you want to inspect. New ASA launches are scanned automatically.")
+        elif data == "new":
+            await self._send_new(query.message)
+        elif data == "watchlist":
+            items = self.storage.get_watchlist()
+            await query.message.reply_text("Your watchlist: " + (", ".join(map(str, items)) if items else "empty"), reply_markup=_menu())
+        elif data == "status":
+            await query.message.reply_text("AlgoScope is running. Automatic ASA discovery is enabled; DEX pool verification is in development.", reply_markup=_menu())
+        elif data == "help":
+            await query.message.reply_text("New launches are scanned automatically. You can also send an ASA ID to inspect it, or use /help for commands.", reply_markup=_menu())
+        elif data.startswith("scan:"):
+            try:
+                await self._send_scan(query.message, int(data.split(":", 1)[1]))
+            except ValueError:
+                await query.message.reply_text("Invalid ASA ID.")
+        elif data.startswith("holders:"):
+            try:
+                await self._send_holders(query.message, int(data.split(":", 1)[1]))
+            except ValueError:
+                await query.message.reply_text("Invalid ASA ID.")
+        elif data.startswith("security:"):
+            try:
+                await self._send_security(query.message, int(data.split(":", 1)[1]))
+            except ValueError:
+                await query.message.reply_text("Invalid ASA ID.")
 
     async def _asset_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int | None:
         if not context.args or not context.args[0].isdigit() or int(context.args[0]) <= 0:
@@ -68,105 +117,125 @@ class AlgoScopeBot:
             return None
         return int(context.args[0])
 
+    async def _send_scan(self, message, asset_id: int) -> None:
+        report = await self.scanner.scan(asset_id)
+        flags = assess_asset(report)
+        text = (
+            f"<b>{_fmt(report['name'])} ({_fmt(report['unit_name'])})</b>\n"
+            f"ASA ID: <code>{asset_id}</code>\n"
+            f"Creator: <code>{_fmt(report['creator'])}</code>\n"
+            f"Total supply: {_fmt(report['total'])}\n"
+            f"Decimals: {_fmt(report['decimals'])}\n"
+            f"Observed balance accounts (one page): {_fmt(report['holder_page_count'])}\n"
+            f"Top-holder concentration (observed page): "
+            f"{_fmt(round(report['top_holder_concentration_page'], 2) if report['top_holder_concentration_page'] is not None else 'Unavailable')}%\n\n"
+            f"<b>Risk indicators</b>\n" + "\n".join(f"• {_fmt(flag)}" for flag in flags) +
+            f"\n\n<i>{_fmt(report['holder_data_note'])}</i>\n"
+            "<i>Risk indicators are not a safety certification. DEX liquidity is not verified.</i>"
+        )
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("👥 Holders", callback_data=f"holders:{asset_id}"),
+            InlineKeyboardButton("🛡 Security", callback_data=f"security:{asset_id}"),
+        ]])
+        await message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
+
     async def scan(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
         if asset_id is None:
             return
         try:
-            report = await self.scanner.scan(asset_id)
-            flags = assess_asset(report)
-            text = (
-                f"<b>{_fmt(report['name'])} ({_fmt(report['unit_name'])})</b>\n"
-                f"ASA ID: <code>{asset_id}</code>\n"
-                f"Creator: <code>{_fmt(report['creator'])}</code>\n"
-                f"Total supply: {_fmt(report['total'])}\n"
-                f"Decimals: {_fmt(report['decimals'])}\n"
-                f"Observed balance accounts (one page): {_fmt(report['holder_page_count'])}\n"
-                f"Top-holder concentration (observed page): "
-                f"{_fmt(round(report['top_holder_concentration_page'], 2) if report['top_holder_concentration_page'] is not None else 'Unavailable')}%\n\n"
-                f"<b>Risk indicators</b>\n" + "\n".join(f"• {_fmt(flag)}" for flag in flags) +
-                f"\n\n<i>{_fmt(report['holder_data_note'])}</i>"
-            )
-            await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+            await self._send_scan(update.effective_message, asset_id)
         except Exception as exc:
             log.exception("ASA scan failed for %s", asset_id)
             await update.effective_message.reply_text(f"Could not scan ASA {asset_id}: {_fmt(exc)}")
 
+    async def _send_holders(self, message, asset_id: int) -> None:
+        report = await self.scanner.scan(asset_id)
+        lines = [f"<b>Observed holders — ASA {asset_id}</b>"]
+        for i, holder in enumerate(report["top_holders"], 1):
+            lines.append(f"{i}. <code>{_fmt(holder['address'])}</code> — {_fmt(holder['amount'])} ({holder['percentage_of_observed']:.2f}% of observed balances)")
+        lines.append("\n<i>One Indexer page only; not a complete holder ranking.</i>")
+        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+
     async def holders(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
-        if asset_id is None:
-            return
-        try:
-            report = await self.scanner.scan(asset_id)
-            lines = [f"<b>Observed holders — ASA {asset_id}</b>"]
-            for i, holder in enumerate(report["top_holders"], 1):
-                lines.append(f"{i}. <code>{_fmt(holder['address'])}</code> — {_fmt(holder['amount'])} ({holder['percentage_of_observed']:.2f}% of observed balances)")
-            lines.append("\n<i>One Indexer page only; not a complete holder ranking.</i>")
-            await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
-        except Exception as exc:
-            log.exception("Holder lookup failed")
-            await update.effective_message.reply_text(f"Holder lookup failed: {_fmt(exc)}")
+        if asset_id is not None:
+            try:
+                await self._send_holders(update.effective_message, asset_id)
+            except Exception as exc:
+                log.exception("Holder lookup failed")
+                await update.effective_message.reply_text(f"Holder lookup failed: {_fmt(exc)}")
+
+    async def _send_security(self, message, asset_id: int) -> None:
+        report = await self.scanner.scan(asset_id)
+        lines = [f"<b>ASA {asset_id} authority settings</b>"]
+        for label in ("manager", "reserve", "freeze", "clawback"):
+            lines.append(f"{label.title()}: <code>{_fmt(report[label])}</code>")
+        lines.append(f"Default frozen: {_fmt(report['default_frozen'])}")
+        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
     async def security(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
-        if asset_id is None:
-            return
-        try:
-            report = await self.scanner.scan(asset_id)
-            lines = [f"<b>ASA {asset_id} authority settings</b>"]
-            for label in ("manager", "reserve", "freeze", "clawback"):
-                lines.append(f"{label.title()}: <code>{_fmt(report[label])}</code>")
-            lines.append(f"Default frozen: {_fmt(report['default_frozen'])}")
-            await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
-        except Exception as exc:
-            log.exception("Security lookup failed")
-            await update.effective_message.reply_text(f"Security lookup failed: {_fmt(exc)}")
+        if asset_id is not None:
+            try:
+                await self._send_security(update.effective_message, asset_id)
+            except Exception as exc:
+                log.exception("Security lookup failed")
+                await update.effective_message.reply_text(f"Security lookup failed: {_fmt(exc)}")
 
     async def watch(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
         if asset_id is not None:
             self.storage.add_watch(asset_id)
-            await update.effective_message.reply_text(f"Added ASA {asset_id} to your watchlist.")
+            await update.effective_message.reply_text(f"Added ASA {asset_id} to your watchlist.", reply_markup=_menu())
 
     async def unwatch(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
         if asset_id is not None:
             self.storage.remove_watch(asset_id)
-            await update.effective_message.reply_text(f"Removed ASA {asset_id} from your watchlist.")
+            await update.effective_message.reply_text(f"Removed ASA {asset_id} from your watchlist.", reply_markup=_menu())
 
     async def watchlist(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         items = self.storage.get_watchlist()
-        await update.effective_message.reply_text(
-            "Your watchlist: " + (", ".join(map(str, items)) if items else "empty")
-        )
+        await update.effective_message.reply_text("Your watchlist: " + (", ".join(map(str, items)) if items else "empty"), reply_markup=_menu())
 
-    async def new(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    async def _send_new(self, message) -> None:
         items = self.storage.get_recent_assets()
         if not items:
-            await update.effective_message.reply_text("No new ASA launches have been recorded yet.")
+            await message.reply_text("No new ASA launches have been recorded yet.", reply_markup=_menu())
             return
-        lines = ["<b>Recently detected ASAs</b>"]
+        lines = ["<b>Recently detected and auto-scanned ASAs</b>"]
         for item in items:
             lines.append(f"• {_fmt(item['name'])} ({_fmt(item['unit_name'])}) — <code>{item['asset_id']}</code>")
-        await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_menu())
+
+    async def new(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self._send_new(update.effective_message)
 
     async def publish_launch(self, asset: dict) -> None:
         if not self.channel_id:
             raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; announcement remains queued")
-        name = _fmt(asset.get("name"))
-        unit = _fmt(asset.get("unit_name"))
+        asset_id = int(asset["asset_id"])
+        # Automatically assess every newly detected ASA before publishing its launch alert.
+        report = await self.scanner.scan(asset_id)
+        flags = assess_asset(report)
+        risk_text = "\n".join(f"• {_fmt(flag)}" for flag in flags) or "No configured authority/concentration flags observed"
         text = (
-            f"🚀 <b>New Algorand ASA detected</b>\n\n"
-            f"<b>{name} ({unit})</b>\n"
-            f"ASA ID: <code>{asset['asset_id']}</code>\n"
-            f"Creator: <code>{_fmt(asset.get('creator'))}</code>\n"
-            f"Risk label: <b>UNASSESSED</b> — initial ASA discovery only. "
-            f"DEX pool and liquidity have not yet been verified.\n\n"
-            f"Scan: /scan {asset['asset_id']}"
+            f"🚀 <b>New Algorand ASA detected &amp; scanned</b>\n\n"
+            f"<b>{_fmt(report.get('name'))} ({_fmt(report.get('unit_name'))})</b>\n"
+            f"ASA ID: <code>{asset_id}</code>\n"
+            f"Creator: <code>{_fmt(report.get('creator'))}</code>\n"
+            f"Supply: {_fmt(report.get('total'))}\n\n"
+            f"<b>Initial risk indicators</b>\n{risk_text}\n\n"
+            f"<i>Automated ASA assessment only. Holder data is partial; DEX pool and liquidity are not yet verified. This is not a safety certification.</i>"
         )
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🔎 Full token report", callback_data=f"scan:{asset_id}"),
+            InlineKeyboardButton("🛡 Authority settings", callback_data=f"security:{asset_id}"),
+        ]])
         await self.application.bot.send_message(
             chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True
+            disable_web_page_preview=True, reply_markup=keyboard,
         )
 
     async def run(self) -> None:
