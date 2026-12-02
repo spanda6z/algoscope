@@ -50,7 +50,7 @@ class BiatecClammAdapter(DexAdapter):
         next_token: str | None = None
         round_pin: int | None = None
         for _ in range(self.max_box_pages):
-            params: dict[str, Any] = {"limit": 1000, "prefix": base64.b64encode(b"fc").decode()}
+            params: dict[str, Any] = {"limit": 1000, "prefix": "str:fc"}
             if next_token:
                 params["next"] = next_token
             if round_pin is not None:
