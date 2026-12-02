@@ -4,6 +4,7 @@ Provider registry records are cross-checked against each pool application global
 state and its Indexer creation round. No price, volume, or liquidity is inferred.
 """
 import base64
+import hashlib
 import logging
 import struct
 from typing import Any
@@ -11,6 +12,14 @@ import httpx
 from .base import DexAdapter
 
 log = logging.getLogger(__name__)
+
+
+def application_address(app_id: int) -> str:
+    """Derive the Algorand application escrow address from its uint64 app ID."""
+    if not 0 < int(app_id) < 2**64:
+        raise ValueError("Application ID must be a positive uint64")
+    digest = hashlib.new("sha512_256", b"appID" + struct.pack(">Q", int(app_id))).digest()
+    return base64.b32encode(digest).decode("ascii").rstrip("=")
 
 def decode_full_config(encoded_name: str) -> dict[str, int] | None:
     """Decode a Biatec fullConfigs box name; reject malformed/unrelated boxes."""
@@ -71,6 +80,50 @@ class BiatecClammAdapter(DexAdapter):
             if not next_token:
                 return pools
         raise RuntimeError("Biatec provider box pagination exceeded the configured page limit")
+
+    async def get_pool_escrow_balances(self, pool: dict[str, Any]) -> dict[str, Any]:
+        """Read raw Algo/ASA balances at the pool app address; this is not USD TVL.
+
+        The result is deliberately expressed as raw on-chain balances. It does not
+        subtract protocol-specific liabilities or infer price, depth, or liquidity.
+        """
+        app_id = int(pool["app_id"])
+        address = application_address(app_id)
+        payload = await self._algod_get(f"/v2/accounts/{address}")
+        account = payload.get("account")
+        if not isinstance(account, dict):
+            raise ValueError(f"Algod returned no account data for pool app {app_id}")
+
+        holdings = {
+            int(item["asset-id"]): int(item.get("amount", 0))
+            for item in account.get("assets", [])
+            if "asset-id" in item
+        }
+
+        async def balance(asset_id: int) -> dict[str, Any]:
+            if asset_id == 0:
+                return {"asset_id": 0, "raw_amount": int(account.get("amount", 0)),
+                        "decimals": 6, "unit": "microAlgos"}
+            result: dict[str, Any] = {
+                "asset_id": asset_id, "raw_amount": holdings.get(asset_id, 0),
+                "unit": "base units",
+            }
+            try:
+                asset = await self.indexer.get_asset(asset_id)
+                result["decimals"] = int(asset.get("params", {}).get("decimals", 0))
+            except Exception:
+                # Preserve the raw on-chain amount even if metadata is temporarily unavailable.
+                result["decimals"] = None
+            return result
+
+        asset_a, asset_b = int(pool["asset_a"]), int(pool["asset_b"])
+        return {
+            "escrow_address": address,
+            "escrow_balance_a": await balance(asset_a),
+            "escrow_balance_b": await balance(asset_b),
+            "balance_source": "Algod application-account holdings",
+            "balance_is_usd_tvl": False,
+        }
 
     async def discover_pools(self, since_round: int) -> list[dict[str, Any]]:
         """Return pools created after since_round with provider/state agreement."""
