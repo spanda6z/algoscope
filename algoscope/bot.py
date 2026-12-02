@@ -350,10 +350,15 @@ class AlgoScopeBot:
             f"├ Transaction: <code>{_fmt(event.get('txid'))}</code>\\n"
             f"├ Confirmed round: <code>{int(event['confirmed_round'])}</code>\\n"
             f"├ Round timestamp: <code>{_fmt(time_text)}</code>\\n"
-            f"└ Sender: <code>{_fmt(event.get('sender'))}</code>\\n\\n"
+            f"└ Sender: <code>{_fmt(event.get('sender'))}</code>\\n"
+            + (f"├ Input: <code>{int(event['input_amount'])}</code> of ASA <code>{int(event['input_asset_id'])}</code>\\n"
+               f"└ Output: <code>{int(event['output_amount'])}</code> of ASA <code>{int(event['output_asset_id'])}</code>\\n\\n"
+               if event.get("amounts_verified") else "\\n")
             "<i>Confirmed pool application call matched the Biatec CLAMM swap ABI method. "
-            "This identifies a swap-method invocation; input/output amounts, execution success "
-            "semantics, USD value and volume are not yet independently decoded or verified.</i>"
+            ("Verified input/output transfer amounts are shown in base units; " 
+             "no USD valuation or market volume is inferred." if event.get("amounts_verified") else
+             "Input/output transfers could not be unambiguously matched; amounts, USD value and volume are unavailable.") 
+            + "</i>"
         )
         await self.application.bot.send_message(
             chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,

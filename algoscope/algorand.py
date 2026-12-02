@@ -22,27 +22,40 @@ class AlgorandIndexer:
             raise ValueError(f"Application {app_id} was not found by the configured Indexer")
         return application
 
-    async def get_application_transactions(self, app_id: int, min_round: int, limit: int = 1000) -> list[dict[str, Any]]:
-        """Fetch confirmed transactions that directly call an application, following pagination."""
+    async def _paginate_transactions(self, path: str, params: dict[str, Any],
+                                     max_pages: int = 100) -> list[dict[str, Any]]:
         transactions: list[dict[str, Any]] = []
         next_token = None
         async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
-            for _ in range(100):
-                params: dict[str, Any] = {
-                    "application-id": int(app_id),
-                    "min-round": max(0, int(min_round)),
-                    "limit": min(1000, max(1, int(limit))),
-                }
+            for _ in range(max_pages):
+                page_params = dict(params)
                 if next_token:
-                    params["next"] = next_token
-                response = await client.get(f"{self.base_url}/v2/transactions", params=params)
+                    page_params["next"] = next_token
+                response = await client.get(f"{self.base_url}{path}", params=page_params)
                 response.raise_for_status()
                 payload = response.json()
                 transactions.extend(payload.get("transactions", []))
                 next_token = payload.get("next-token")
                 if not next_token:
                     return transactions
-        raise RuntimeError("Indexer application transaction pagination exceeded 100 pages")
+        raise RuntimeError(f"Indexer transaction pagination exceeded {max_pages} pages for {path}")
+
+    async def get_application_transactions(self, app_id: int, min_round: int,
+                                           limit: int = 1000) -> list[dict[str, Any]]:
+        """Fetch confirmed transactions that directly call an application, following pagination."""
+        return await self._paginate_transactions(
+            "/v2/transactions",
+            {"application-id": int(app_id), "min-round": max(0, int(min_round)),
+             "limit": min(1000, max(1, int(limit)))},
+        )
+
+    async def get_account_transactions(self, address: str, min_round: int,
+                                       limit: int = 1000) -> list[dict[str, Any]]:
+        """Fetch confirmed transactions involving an account, including pool input transfers."""
+        return await self._paginate_transactions(
+            f"/v2/accounts/{address}/transactions",
+            {"min-round": max(0, int(min_round)), "limit": min(1000, max(1, int(limit)))},
+        )
 
     async def get_asset(self, asset_id: int) -> dict[str, Any]:
         payload = await self._get(f"/v2/assets/{asset_id}")
@@ -86,10 +99,7 @@ class AlgorandIndexer:
         next_token = None
         async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
             while True:
-                params: dict[str, Any] = {
-                    "min-id": min_asset_id,
-                    "limit": min(1000, limit),
-                }
+                params: dict[str, Any] = {"min-id": min_asset_id, "limit": min(1000, limit)}
                 if next_token:
                     params["next"] = next_token
                 response = await client.get(f"{self.base_url}/v2/assets", params=params)
@@ -97,10 +107,7 @@ class AlgorandIndexer:
                 payload = response.json()
                 page = payload.get("assets", [])
                 assets.extend(page)
-                highest = max(
-                    highest,
-                    max((int(asset.get("index", 0)) for asset in page), default=highest),
-                )
+                highest = max(highest, max((int(asset.get("index", 0)) for asset in page), default=highest))
                 next_token = payload.get("next-token")
                 if not next_token or not page:
                     break
