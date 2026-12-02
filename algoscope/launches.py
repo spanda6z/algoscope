@@ -21,18 +21,19 @@ class AssetLaunchWatcher:
         self._stopping = False
 
     async def run(self) -> None:
-        # First boot starts near the current network head to avoid replaying all historic ASAs.
-        # Set ALGOSCOPE_ASSET_START_ID to override this behavior in a future backfill mode.
         cursor = self.storage.get_setting("asset_cursor")
-        if cursor is None:
+        while cursor is None and not self._stopping:
             try:
+                # Start at the current creation head: do not replay historic ASAs to the channel.
                 latest = await self.indexer.get_latest_asset_id()
                 cursor = str(latest)
                 self.storage.set_setting("asset_cursor", cursor)
                 log.info("Initialized ASA watcher at asset ID %s", cursor)
+            except asyncio.CancelledError:
+                raise
             except Exception:
-                log.exception("Could not initialize ASA watcher; retrying")
-                cursor = "0"
+                log.exception("Could not initialize ASA watcher; retrying without advancing cursor")
+                await asyncio.sleep(self.interval)
 
         while not self._stopping:
             try:
@@ -47,16 +48,20 @@ class AssetLaunchWatcher:
                         "name": params.get("name", "Unknown"),
                         "unit_name": params.get("unit-name", ""),
                     }
-                    if self.storage.save_detected_asset(created):
-                        await self.publish(created)
-                        self.storage.mark_announced(asset_id)
+                    self.storage.save_detected_asset(created)
+
+                # Retry failed channel posts on the next cycle instead of losing announcements.
+                for pending in self.storage.get_unannounced_assets():
+                    await self.publish(pending)
+                    self.storage.mark_announced(int(pending["asset_id"]))
+
                 if highest >= int(cursor):
                     cursor = str(highest)
                     self.storage.set_setting("asset_cursor", cursor)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("ASA launch polling failed")
+                log.exception("ASA launch polling or announcement failed")
             await asyncio.sleep(self.interval)
 
     def stop(self) -> None:
