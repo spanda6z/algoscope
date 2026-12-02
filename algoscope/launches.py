@@ -102,14 +102,31 @@ class BiatecPoolWatcher:
             if latest >= int(cursor):
                 self.storage.set_setting(key, str(latest))
 
+    async def _initialize_pool_monitoring(self) -> str:
+        """Seed existing pools without replaying historic launches or swaps."""
+        latest = await self.adapter.get_latest_round()
+        # On a fresh database, existing pools must be enrolled for future swap
+        # monitoring. Their historical creation alerts and swaps are not replayed.
+        existing_pools = await self.adapter.discover_pools(0)
+        for pool in existing_pools:
+            app_id = int(pool["app_id"])
+            inserted = self.storage.save_detected_pool(pool)
+            if inserted:
+                self.storage.mark_pool_announced(app_id)
+            swap_cursor_key = f"biatec_swap_cursor_{app_id}"
+            if self.storage.get_setting(swap_cursor_key) is None:
+                self.storage.set_setting(swap_cursor_key, str(latest))
+        cursor = str(latest)
+        self.storage.set_setting("biatec_pool_cursor", cursor)
+        log.info("Initialized Biatec watcher at round %s with %s existing pools enrolled",
+                 latest, len(existing_pools))
+        return cursor
+
     async def run(self) -> None:
         cursor = self.storage.get_setting("biatec_pool_cursor")
         while cursor is None and not self._stopping:
             try:
-                latest = await self.adapter.get_latest_round()
-                cursor = str(latest)
-                self.storage.set_setting("biatec_pool_cursor", cursor)
-                log.info("Initialized Biatec pool watcher at round %s", cursor)
+                cursor = await self._initialize_pool_monitoring()
             except asyncio.CancelledError:
                 raise
             except Exception:
