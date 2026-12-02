@@ -32,13 +32,14 @@ def _menu() -> InlineKeyboardMarkup:
 
 class AlgoScopeBot:
     def __init__(self, token: str, channel_id: str, channel_url: str, scanner: AssetScanner,
-                 storage: Storage, indexer: AlgorandIndexer):
+                 storage: Storage, indexer: AlgorandIndexer, dex_adapter=None):
         self.token = token
         self.channel_id = channel_id
         self.channel_url = channel_url
         self.scanner = scanner
         self.storage = storage
         self.indexer = indexer
+        self.dex_adapter = dex_adapter
         self.application = Application.builder().token(token).build()
         self.application.add_handler(CommandHandler("start", self.start))
         self.application.add_handler(CommandHandler("help", self.help))
@@ -297,20 +298,39 @@ class AlgoScopeBot:
         app_id = int(pool["app_id"])
         asset_a = int(pool["asset_a"])
         asset_b = int(pool["asset_b"])
+        balance_text = "Escrow balances: Unavailable (reader not configured)"
+        if self.dex_adapter is not None:
+            try:
+                balances = await self.dex_adapter.get_pool_escrow_balances(pool)
+                def balance_label(item: dict) -> str:
+                    amount = int(item["raw_amount"])
+                    decimals = item.get("decimals")
+                    if decimals is None:
+                        return f"{amount} base units"
+                    return f"{amount / (10 ** int(decimals)):,.{min(int(decimals), 8)}f}"
+                balance_text = (
+                    f"Escrow balances (raw-chain snapshot):\\n"
+                    f"├ Asset {asset_a}: <code>{_fmt(balance_label(balances['escrow_balance_a']))}</code>\\n"
+                    f"└ Asset {asset_b}: <code>{_fmt(balance_label(balances['escrow_balance_b']))}</code>"
+                )
+            except Exception:
+                log.exception("Could not read Biatec pool escrow balances for app %s", app_id)
+                balance_text = "Escrow balances: Unavailable (Algod read failed)"
         text = (
-            f"🧩 <b>New {protocol} pool detected</b>\n"
-            f"└ <b>Pool application:</b> <code>{app_id}</code>\n\n"
-            f"📊 <b>Pool configuration</b>\n"
-            f"├ Asset A: <code>{asset_a}</code>\n"
-            f"├ Asset B: <code>{asset_b}</code>\n"
-            f"├ LP token: <code>{int(pool.get('lp_token_id', 0))}</code>\n"
-            f"├ Fee parameter: <code>{int(pool.get('fee', 0))}</code>\n"
-            f"├ Verification class: <code>{int(pool.get('verification_class', 0))}</code>\n"
-            f"└ Created at round: <code>{int(pool['created_round'])}</code>\n\n"
-            "<i>Verified against Biatec's on-chain provider registry, the pool application's "
-            "asset state and Indexer creation round. Reserves, liquidity, price, volume and "
-            "trading activity have not been independently measured. This is a pool-creation "
-            "alert, not a token-safety or liquidity endorsement.</i>"
+            f"🧩 <b>New {protocol} pool detected</b>\\n"
+            f"└ <b>Pool application:</b> <code>{app_id}</code>\\n\\n"
+            f"📊 <b>Pool configuration</b>\\n"
+            f"├ Asset A: <code>{asset_a}</code>\\n"
+            f"├ Asset B: <code>{asset_b}</code>\\n"
+            f"├ LP token: <code>{int(pool.get('lp_token_id', 0))}</code>\\n"
+            f"├ Fee parameter: <code>{int(pool.get('fee', 0))}</code>\\n"
+            f"├ Verification class: <code>{int(pool.get('verification_class', 0))}</code>\\n"
+            f"└ Created at round: <code>{int(pool['created_round'])}</code>\\n\\n"
+            f"💰 <b>Pool escrow snapshot</b>\\n{balance_text}\\n\\n"
+            "<i>Pool creation is verified against Biatec's provider registry, pool application "
+            "asset state and Indexer creation round. Escrow balances are raw account holdings, "
+            "not protocol-adjusted reserves or USD TVL. They do not prove liquidity depth or "
+            "trading activity. This is not a token-safety or liquidity endorsement.</i>"
         )
         await self.application.bot.send_message(
             chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
