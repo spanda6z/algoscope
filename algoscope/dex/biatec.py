@@ -89,13 +89,17 @@ class BiatecClammAdapter(DexAdapter):
                 if (int(state_a), int(state_b)) != (record["asset_a"], record["asset_b"]):
                     log.warning("Skipping Biatec app %s: provider registry and pool state disagree", app_id)
                     continue
-                indexed = await self.indexer.get_application(app_id)
-                created_round = int(indexed.get("created-at-round", 0))
-                if created_round <= int(since_round):
-                    continue
-                found.append({**record, "protocol": self.name, "created_round": created_round,
-                    "evidence": "Biatec provider fc registry + matching pool app global state + Indexer creation round",
-                    "market_data_verified": False})
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
-                log.exception("Could not verify Biatec pool app %s; skipping", app_id)
+            except (httpx.HTTPError, KeyError, TypeError):
+                log.exception("Could not read Biatec pool app %s; skipping", app_id)
+                continue
+
+            # A pool listed on Algod but not yet visible in Indexer must be retried.
+            # Let the watcher keep its round cursor unchanged rather than lose this event.
+            indexed = await self.indexer.get_application(app_id)
+            created_round = int(indexed.get("created-at-round", 0))
+            if created_round <= int(since_round):
+                continue
+            found.append({**record, "protocol": self.name, "created_round": created_round,
+                "evidence": "Biatec provider fc registry + matching pool app global state + Indexer creation round",
+                "market_data_verified": False})
         return sorted(found, key=lambda item: (item["created_round"], item["app_id"]))
