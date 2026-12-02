@@ -19,3 +19,20 @@ def test_watchlist_and_announcement_queue(tmp_path):
 
     store.mark_announced(456)
     assert store.get_unannounced_assets() == []
+
+
+def test_detected_pool_queue_is_idempotent_and_retryable(tmp_path):
+    store = Storage(str(tmp_path / "algoscope.db"))
+    pool = {
+        "app_id": 9001, "protocol": "biatec_clamm", "created_round": 500,
+        "asset_a": 0, "asset_b": 123, "lp_token_id": 8001,
+        "fee": 30, "verification_class": 1,
+    }
+    assert store.save_detected_pool(pool) is True
+    assert store.save_detected_pool(pool) is False
+    pending = store.get_unannounced_pools()
+    assert len(pending) == 1
+    assert pending[0]["app_id"] == 9001
+    assert pending[0]["asset_b"] == 123
+    store.mark_pool_announced(9001)
+    assert store.get_unannounced_pools() == []
