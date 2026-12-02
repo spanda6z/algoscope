@@ -172,8 +172,8 @@ class AlgoScopeBot:
 
     async def run(self) -> None:
         await self.application.initialize()
-        await self.application.start()
         await self.application.updater.start_polling()
+        await self.application.start()
         log.info("AlgoScope Telegram bot started")
         try:
             import asyncio
