@@ -31,6 +31,18 @@ ASA scanner   ASA launch watcher
    PostgreSQL + Telegram bot + public channel
 ```
 
+## DEX coverage plan
+
+The first integration wave targets protocols with verifiable current pool activity:
+
+1. **Tinyman V2** — validate pools using the official SDK / protocol state; pool accounts must be verified, not inferred from arbitrary account balances. See [Tinyman pool lookup](https://docs.tinyman.org/v1-integration/pool-lookup) and the [official Python SDK](https://github.com/tinymanorg/tinyman-py-sdk).
+2. **Pact** — support its pool families and validate pool state against Algorand data. See [Pact pool documentation](https://docs.pact.fi/pact/how-to/pools) and [Pact Python SDK](https://github.com/pactfi/pact-py-sdk).
+3. **Biatec DEX** — support CLAMM pools and use the protocol's published pool/provider documentation as the source of truth. See [Biatec DEX docs](https://docs.dex.biatec.io/) and [on-chain pool discovery](https://docs.dex.biatec.io/docs/onchain-tvl-discovery).
+
+**Humble is treated as a legacy / dormant venue, not an active first-wave launch source.** Its adapter may be added for historical or residual pool visibility after the current state is verified. We will not announce an old pool as a new launch.
+
+Aggregators are not counted as separate liquidity venues; doing so would double-count routed swaps. DEX support is enabled only after each adapter passes protocol-specific fixture and mainnet read-only tests.
+
 ## Current implementation status
 
 This repository is the initial application scaffold. ASA lookup and basic ASA-creation polling are the first implementation targets. DEX adapters must be validated against each protocol's current contracts/API before they are enabled; the bot must never invent pool liquidity, volume, prices, or launch data.
