@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,15 @@ class Storage:
                     creator TEXT,
                     name TEXT,
                     unit_name TEXT,
+                    announced_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS detected_pools (
+                    app_id INTEGER PRIMARY KEY,
+                    protocol TEXT NOT NULL,
+                    created_round INTEGER NOT NULL,
+                    asset_a INTEGER NOT NULL,
+                    asset_b INTEGER NOT NULL,
+                    details_json TEXT NOT NULL,
                     announced_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS watchlist (
@@ -77,6 +87,39 @@ class Storage:
             conn.execute(
                 "UPDATE detected_assets SET announced_at=CURRENT_TIMESTAMP WHERE asset_id=?",
                 (asset_id,),
+            )
+
+    def save_detected_pool(self, pool: dict[str, Any]) -> bool:
+        details = dict(pool)
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO detected_pools
+                   (app_id, protocol, created_round, asset_a, asset_b, details_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (int(pool["app_id"]), str(pool["protocol"]), int(pool["created_round"]),
+                 int(pool["asset_a"]), int(pool["asset_b"]),
+                 json.dumps(details, sort_keys=True)),
+            )
+            return cur.rowcount == 1
+
+    def get_unannounced_pools(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM detected_pools WHERE announced_at IS NULL ORDER BY created_round, app_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item.update(json.loads(item.pop("details_json")))
+                result.append(item)
+            return result
+
+    def mark_pool_announced(self, app_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_pools SET announced_at=CURRENT_TIMESTAMP WHERE app_id=?",
+                (app_id,),
             )
 
     def add_watch(self, asset_id: int) -> None:
