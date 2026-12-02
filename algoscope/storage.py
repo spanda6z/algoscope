@@ -1,7 +1,10 @@
 import json
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 class Storage:
@@ -10,8 +13,19 @@ class Storage:
     def __init__(self, database_path: str):
         self.database_path = database_path
         if database_path != ":memory:":
-            Path(database_path).parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+            parent = Path(database_path).expanduser().resolve().parent
+            parent.mkdir(parents=True, exist_ok=True)
+            log.info("SQLite database path=%s parent_exists=%s parent_writable=%s",
+                     Path(database_path).expanduser().resolve(), parent.exists(),
+                     __import__("os").access(parent, __import__("os").W_OK))
+        try:
+            self._initialize()
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError(
+                f"Cannot initialize SQLite database at {database_path!r}; "
+                "verify DATABASE_PATH matches the mounted Railway volume path "
+                "and that the process can write to that mount."
+            ) from exc
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.database_path)

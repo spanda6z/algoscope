@@ -8,8 +8,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY algoscope ./algoscope
 
-RUN useradd --create-home appuser && mkdir -p /data && chown -R appuser:appuser /app /data
-USER appuser
+RUN mkdir -p /data && chmod 0777 /data
+
+# Railway mounts its persistent volume over /data. Run as root so the
+# process can write to the mounted filesystem regardless of its initial UID.
 
 ENV DATABASE_PATH=/data/algoscope.db
 CMD ["python", "-m", "algoscope"]
