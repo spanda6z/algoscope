@@ -152,8 +152,7 @@ class AlgoScopeBot:
 
     async def publish_launch(self, asset: dict) -> None:
         if not self.channel_id:
-            log.warning("Telegram channel not configured; launch announcement skipped")
-            return
+            raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; announcement remains queued")
         name = _fmt(asset.get("name"))
         unit = _fmt(asset.get("unit_name"))
         text = (
