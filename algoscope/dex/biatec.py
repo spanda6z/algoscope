@@ -18,8 +18,9 @@ def application_address(app_id: int) -> str:
     """Derive the Algorand application escrow address from its uint64 app ID."""
     if not 0 < int(app_id) < 2**64:
         raise ValueError("Application ID must be a positive uint64")
-    digest = hashlib.new("sha512_256", b"appID" + struct.pack(">Q", int(app_id))).digest()
-    return base64.b32encode(digest).decode("ascii").rstrip("=")
+    public_key = hashlib.new("sha512_256", b"appID" + struct.pack(">Q", int(app_id))).digest()
+    checksum = hashlib.new("sha512_256", public_key).digest()[-4:]
+    return base64.b32encode(public_key + checksum).decode("ascii").rstrip("=")
 
 def decode_full_config(encoded_name: str) -> dict[str, int] | None:
     """Decode a Biatec fullConfigs box name; reject malformed/unrelated boxes."""
