@@ -51,7 +51,8 @@ async def main() -> None:
     dex_task = None
     if settings.dex_monitoring_enabled:
         dex_watcher = BiatecPoolWatcher(
-            dex_adapter, storage, bot.publish_dex_pool, settings.launch_poll_interval
+            dex_adapter, storage, bot.publish_dex_pool, settings.launch_poll_interval,
+            publish_swap=bot.publish_dex_swap,
         )
         dex_task = asyncio.create_task(dex_watcher.run(), name="biatec-pool-watcher")
         logging.info("Biatec DEX pool monitoring is enabled")

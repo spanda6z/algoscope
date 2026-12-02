@@ -36,3 +36,33 @@ def test_detected_pool_queue_is_idempotent_and_retryable(tmp_path):
     assert pending[0]["asset_b"] == 123
     store.mark_pool_announced(9001)
     assert store.get_unannounced_pools() == []
+
+
+def test_detected_swap_queue_is_idempotent_and_retryable(tmp_path):
+    store = Storage(str(tmp_path / "algoscope.db"))
+    event = {
+        "txid": "SWAP-TX", "pool_app_id": 9001, "confirmed_round": 510,
+        "round_time": 1760000000, "sender": "TRADER", "event_type": "swap",
+    }
+    assert store.save_detected_swap(event) is True
+    assert store.save_detected_swap(event) is False
+    pending = store.get_unannounced_swaps()
+    assert len(pending) == 1
+    assert pending[0]["pool_app_id"] == 9001
+    assert pending[0]["txid"] == "SWAP-TX"
+    store.mark_swap_announced("SWAP-TX")
+    assert store.get_unannounced_swaps() == []
+
+
+def test_detected_pools_are_available_for_activity_monitoring(tmp_path):
+    store = Storage(str(tmp_path / "algoscope.db"))
+    pool = {
+        "app_id": 9001, "protocol": "biatec_clamm", "created_round": 500,
+        "asset_a": 0, "asset_b": 123, "lp_token_id": 8001,
+        "fee": 30, "verification_class": 1,
+    }
+    store.save_detected_pool(pool)
+    pools = store.get_detected_pools()
+    assert len(pools) == 1
+    assert pools[0]["app_id"] == 9001
+    assert pools[0]["created_round"] == 500

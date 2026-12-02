@@ -71,12 +71,36 @@ class AssetLaunchWatcher:
 class BiatecPoolWatcher:
     """Poll Biatec's on-chain registry and queue verified pool-creation alerts."""
 
-    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int):
+    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int,
+                 publish_swap: Publish | None = None):
         self.adapter = adapter
         self.storage = storage
         self.publish = publish
+        self.publish_swap = publish_swap
         self.interval = interval
         self._stopping = False
+
+    async def _poll_swaps(self) -> None:
+        if self.publish_swap is None:
+            return
+        for pool in self.storage.get_detected_pools():
+            app_id = int(pool["app_id"])
+            key = f"biatec_swap_cursor_{app_id}"
+            cursor = self.storage.get_setting(key)
+            if cursor is None:
+                cursor = str(max(0, int(pool["created_round"]) - 1))
+            events = await self.adapter.discover_swaps(pool, int(cursor))
+            for event in events:
+                self.storage.save_detected_swap(event)
+            # Publish durable pending events before moving the per-pool cursor.
+            for pending in self.storage.get_unannounced_swaps():
+                if int(pending["pool_app_id"]) != app_id:
+                    continue
+                await self.publish_swap(pending)
+                self.storage.mark_swap_announced(str(pending["txid"]))
+            latest = await self.adapter.get_latest_round()
+            if latest >= int(cursor):
+                self.storage.set_setting(key, str(latest))
 
     async def run(self) -> None:
         cursor = self.storage.get_setting("biatec_pool_cursor")
@@ -102,6 +126,8 @@ class BiatecPoolWatcher:
                 for pending in self.storage.get_unannounced_pools():
                     await self.publish(pending)
                     self.storage.mark_pool_announced(int(pending["app_id"]))
+
+                await self._poll_swaps()
 
                 latest = await self.adapter.get_latest_round()
                 if latest >= int(cursor):

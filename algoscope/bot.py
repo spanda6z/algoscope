@@ -337,6 +337,29 @@ class AlgoScopeBot:
             disable_web_page_preview=True,
         )
 
+    async def publish_dex_swap(self, event: dict) -> None:
+        """Publish a confirmed Biatec swap-method call, without inventing trade amounts."""
+        if not self.channel_id:
+            raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; swap alert remains queued")
+        pool_app_id = int(event["pool_app_id"])
+        round_time = event.get("round_time")
+        time_text = str(round_time) if round_time is not None else "Unavailable"
+        text = (
+            "🔄 <b>Biatec CLAMM swap detected</b>\\n"
+            f"├ Pool application: <code>{pool_app_id}</code>\\n"
+            f"├ Transaction: <code>{_fmt(event.get('txid'))}</code>\\n"
+            f"├ Confirmed round: <code>{int(event['confirmed_round'])}</code>\\n"
+            f"├ Round timestamp: <code>{_fmt(time_text)}</code>\\n"
+            f"└ Sender: <code>{_fmt(event.get('sender'))}</code>\\n\\n"
+            "<i>Confirmed pool application call matched the Biatec CLAMM swap ABI method. "
+            "This identifies a swap-method invocation; input/output amounts, execution success "
+            "semantics, USD value and volume are not yet independently decoded or verified.</i>"
+        )
+        await self.application.bot.send_message(
+            chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
     async def run(self) -> None:
         await self.application.initialize()
         await self.application.updater.start_polling()
