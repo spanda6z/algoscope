@@ -281,9 +281,16 @@ class AlgoScopeBot:
         report = await self.scanner.scan(asset_id)
         lines = [f"<b>ASA {asset_id} authority settings</b>"]
         for label in ("manager", "reserve", "freeze", "clawback"):
-            lines.append(f"{label.title()}: <code>{_fmt(report[label])}</code>")
+            authority = str(report.get(label) or "")
+            if authority and authority not in {"None", "None / renounced"}:
+                escaped = html.escape(authority, quote=True)
+                value = f'<a href="https://allo.info/account/{escaped}"><code>{_fmt(authority)}</code></a>'
+            else:
+                value = f"<code>{_fmt(authority or 'None / renounced')}</code>"
+            lines.append(f"{label.title()}: {value}")
         lines.append(f"Default frozen: {_fmt(report['default_frozen'])}")
-        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+        lines.append(f'<a href="https://allo.info/asset/{asset_id}">View ASA on explorer</a>')
+        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     async def security(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         asset_id = await self._asset_id(update, context)
