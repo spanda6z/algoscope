@@ -1,10 +1,12 @@
+from decimal import Decimal
 from typing import Any
 
 from .algorand import AlgorandIndexer
 
 
 def _units(amount: int, decimals: int) -> str:
-    return f"{amount / (10 ** decimals):,.{min(decimals, 8)}f}"
+    value = Decimal(amount).scaleb(-decimals)
+    return f"{value:,.{min(decimals, 8)}f}"
 
 
 class AssetScanner:
