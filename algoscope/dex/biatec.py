@@ -45,6 +45,11 @@ class BiatecClammAdapter(DexAdapter):
             response.raise_for_status()
             return response.json()
 
+    async def get_latest_round(self) -> int:
+        """Return the current Algod round used to checkpoint registry polling."""
+        payload = await self._algod_get("/v2/status")
+        return int(payload["last-round"])
+
     async def _registered_pools(self) -> list[dict[str, int]]:
         pools: list[dict[str, int]] = []
         next_token: str | None = None
