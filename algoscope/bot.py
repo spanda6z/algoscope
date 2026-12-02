@@ -1,10 +1,11 @@
 import html
 import logging
+import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
 )
 
 from .algorand import AlgorandIndexer
@@ -49,6 +50,7 @@ class AlgoScopeBot:
         self.application.add_handler(CommandHandler("unwatch", self.unwatch))
         self.application.add_handler(CommandHandler("watchlist", self.watchlist))
         self.application.add_handler(CommandHandler("new", self.new))
+        self.application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_text))
         self.application.add_handler(CallbackQueryHandler(self.on_button))
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -110,6 +112,34 @@ class AlgoScopeBot:
                 await self._send_security(query.message, int(data.split(":", 1)[1]))
             except ValueError:
                 await query.message.reply_text("Invalid ASA ID.")
+
+    async def handle_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Automatically scan ASA IDs pasted as plain numbers or labeled text."""
+        message = update.effective_message
+        raw = (message.text or "").strip()
+
+        # Prefer explicit ASA ID labels when a user pastes a token report or details.
+        labeled = re.findall(
+            r"(?i)\\b(?:ASA\\s*ID|asset\\s*ID)\\s*[:#=]?\\s*(\\d+)\\b",
+            raw,
+        )
+        ids = labeled or ([raw] if raw.isdigit() else [])
+        asset_ids = list(dict.fromkeys(int(value) for value in ids if int(value) > 0))
+
+        if not asset_ids:
+            await message.reply_text(
+                "Paste an Algorand ASA ID (or token details containing “ASA ID: 123”). "
+                "I'll scan it automatically—no /scan command needed.",
+                reply_markup=_menu(),
+            )
+            return
+
+        for asset_id in asset_ids:
+            try:
+                await self._send_scan(message, asset_id)
+            except Exception as exc:
+                log.exception("Automatic pasted-ASA scan failed for %s", asset_id)
+                await message.reply_text(f"Could not scan ASA {asset_id}: {_fmt(exc)}")
 
     async def _asset_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int | None:
         if not context.args or not context.args[0].isdigit() or int(context.args[0]) <= 0:
