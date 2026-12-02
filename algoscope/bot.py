@@ -289,6 +289,34 @@ class AlgoScopeBot:
             disable_web_page_preview=True, reply_markup=keyboard,
         )
 
+    async def publish_dex_pool(self, pool: dict) -> None:
+        """Publish a Biatec pool alert using only verified registry facts."""
+        if not self.channel_id:
+            raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; pool alert remains queued")
+        protocol = _fmt(pool.get("protocol", "Biatec CLAMM"))
+        app_id = int(pool["app_id"])
+        asset_a = int(pool["asset_a"])
+        asset_b = int(pool["asset_b"])
+        text = (
+            f"🧩 <b>New {protocol} pool detected</b>\\n"
+            f"└ <b>Pool application:</b> <code>{app_id}</code>\\n\\n"
+            f"📊 <b>Pool configuration</b>\\n"
+            f"├ Asset A: <code>{asset_a}</code>\\n"
+            f"├ Asset B: <code>{asset_b}</code>\\n"
+            f"├ LP token: <code>{int(pool.get('lp_token_id', 0))}</code>\\n"
+            f"├ Fee parameter: <code>{int(pool.get('fee', 0))}</code>\\n"
+            f"├ Verification class: <code>{int(pool.get('verification_class', 0))}</code>\\n"
+            f"└ Created at round: <code>{int(pool['created_round'])}</code>\\n\\n"
+            "<i>Verified against Biatec's on-chain provider registry, the pool application's "
+            "asset state and Indexer creation round. Reserves, liquidity, price, volume and "
+            "trading activity have not been independently measured. This is a pool-creation "
+            "alert, not a token-safety or liquidity endorsement.</i>"
+        )
+        await self.application.bot.send_message(
+            chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
     async def run(self) -> None:
         await self.application.initialize()
         await self.application.updater.start_polling()
