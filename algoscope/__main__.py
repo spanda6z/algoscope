@@ -26,7 +26,7 @@ async def main() -> None:
 
     storage = Storage(settings.database_path)
     indexer = AlgorandIndexer(settings.indexer_url, settings.indexer_token)
-    scanner = AssetScanner(indexer, settings.max_holders_to_display)
+    scanner = AssetScanner(indexer, settings.max_holders_to_display, settings.holder_page_limit)
     bot = AlgoScopeBot(
         settings.telegram_bot_token,
         settings.telegram_channel_id,
