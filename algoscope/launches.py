@@ -66,3 +66,52 @@ class AssetLaunchWatcher:
 
     def stop(self) -> None:
         self._stopping = True
+
+
+class BiatecPoolWatcher:
+    """Poll Biatec's on-chain registry and queue verified pool-creation alerts."""
+
+    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int):
+        self.adapter = adapter
+        self.storage = storage
+        self.publish = publish
+        self.interval = interval
+        self._stopping = False
+
+    async def run(self) -> None:
+        cursor = self.storage.get_setting("biatec_pool_cursor")
+        while cursor is None and not self._stopping:
+            try:
+                latest = await self.adapter.get_latest_round()
+                cursor = str(latest)
+                self.storage.set_setting("biatec_pool_cursor", cursor)
+                log.info("Initialized Biatec pool watcher at round %s", cursor)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Could not initialize Biatec pool watcher; retrying")
+                await asyncio.sleep(self.interval)
+
+        while not self._stopping:
+            try:
+                pools = await self.adapter.discover_pools(int(cursor))
+                for pool in pools:
+                    self.storage.save_detected_pool(pool)
+
+                # Persist first, then publish: failed Telegram sends remain queued.
+                for pending in self.storage.get_unannounced_pools():
+                    await self.publish(pending)
+                    self.storage.mark_pool_announced(int(pending["app_id"]))
+
+                latest = await self.adapter.get_latest_round()
+                if latest >= int(cursor):
+                    cursor = str(latest)
+                    self.storage.set_setting("biatec_pool_cursor", cursor)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Biatec pool discovery or announcement failed")
+            await asyncio.sleep(self.interval)
+
+    def stop(self) -> None:
+        self._stopping = True
