@@ -14,6 +14,14 @@ class AlgorandIndexer:
             response.raise_for_status()
             return response.json()
 
+    async def get_application(self, app_id: int) -> dict[str, Any]:
+        """Fetch an application record, including its creation round."""
+        payload = await self._get(f"/v2/applications/{app_id}")
+        application = payload.get("application")
+        if not application:
+            raise ValueError(f"Application {app_id} was not found by the configured Indexer")
+        return application
+
     async def get_asset(self, asset_id: int) -> dict[str, Any]:
         payload = await self._get(f"/v2/assets/{asset_id}")
         asset = payload.get("asset")
