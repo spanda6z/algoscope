@@ -118,7 +118,7 @@ class BiatecPoolWatcher:
                 self.storage.set_setting(swap_cursor_key, str(latest))
         cursor = str(latest)
         self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
-        log.info("Initialized Biatec watcher at round %s with %s existing pools enrolled",
+        log.info("Initialized %s watcher at round %s with %s existing pools enrolled",\n                 self.adapter.name,
                  latest, len(existing_pools))
         return cursor
 
@@ -130,7 +130,7 @@ class BiatecPoolWatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("Could not initialize Biatec pool watcher; retrying")
+                log.exception("Could not initialize %s pool watcher; retrying", self.adapter.name)
                 await asyncio.sleep(self.interval)
 
         while not self._stopping:
@@ -153,7 +153,7 @@ class BiatecPoolWatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("Biatec pool discovery or announcement failed")
+                log.exception("%s pool discovery or announcement failed", self.adapter.name)
             await asyncio.sleep(self.interval)
 
     def stop(self) -> None:
