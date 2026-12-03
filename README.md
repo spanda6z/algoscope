@@ -47,7 +47,8 @@ Aggregators are not counted as separate liquidity venues; doing so would double-
 
 ### Available
 - Public Telegram ASA scanner and launch watcher.
-- Biatec CLAMM pool discovery from the provider's on-chain registry, cross-checked against pool global state and Indexer creation round.\n- Pact constant-product and NFT constant-product pool discovery from the official factory box registries, cross-checked against each pool's on-chain CONFIG and Indexer creation round.
+- Biatec CLAMM pool discovery from the provider's on-chain registry, cross-checked against pool global state and Indexer creation round.
+- Pact constant-product and NFT constant-product pool discovery from the official factory box registries, cross-checked against each pool's on-chain CONFIG and Indexer creation round.
 - Tinyman V2 pool discovery by deterministic official LogicSig address, validator opt-in, initialized pool-token state, and opt-in round.
 - Biatec swap-method monitoring for confirmed pool application calls.
 - Swap input/output amounts are published only when the atomic-group input transfer and pool inner output transfer can be matched unambiguously. Otherwise the alert reports the method call and leaves amounts unavailable.
