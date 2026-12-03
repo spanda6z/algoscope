@@ -84,6 +84,8 @@ class BiatecPoolWatcher:
         if self.publish_swap is None:
             return
         for pool in self.storage.get_detected_pools():
+            if pool.get("protocol") != self.adapter.name:
+                continue
             app_id = int(pool["app_id"])
             key = f"{self.adapter.name}_swap_cursor_{app_id}"
             cursor = self.storage.get_setting(key)
@@ -142,6 +144,8 @@ class BiatecPoolWatcher:
 
                 # Persist first, then publish: failed Telegram sends remain queued.
                 for pending in self.storage.get_unannounced_pools():
+                    if pending.get("protocol") != self.adapter.name:
+                        continue
                     await self.publish(pending)
                     self.storage.mark_pool_announced(int(pending["app_id"]))
 
