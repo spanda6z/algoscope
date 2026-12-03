@@ -1,6 +1,7 @@
 import html
 import logging
 import re
+from decimal import Decimal
 
 import httpx
 
@@ -424,39 +425,113 @@ class AlgoScopeBot:
             disable_web_page_preview=True,
         )
 
+    async def _dex_asset_details(self, asset_id: int) -> dict:
+        """Return verified ASA display metadata; ASA 0 is Algo and has no ASA logo."""
+        if asset_id == 0:
+            return {"name": "Algorand", "unit": "ALGO", "decimals": 6, "url": ""}
+        try:
+            asset = await self.indexer.get_asset(asset_id)
+            params = asset.get("params", {})
+            return {
+                "name": params.get("name") or f"ASA {asset_id}",
+                "unit": params.get("unit-name") or f"ASA {asset_id}",
+                "decimals": int(params.get("decimals", 0)),
+                "url": params.get("url") or "",
+            }
+        except Exception:
+            log.warning("Could not load metadata for ASA %s", asset_id, exc_info=True)
+            return {"name": f"ASA {asset_id}", "unit": f"ASA {asset_id}", "decimals": 0, "url": ""}
+
+    @staticmethod
+    def _display_amount(raw_amount: int, decimals: int) -> str:
+        value = Decimal(int(raw_amount)).scaleb(-max(0, int(decimals)))
+        return f"{value:,.{min(max(0, int(decimals)), 8)}f}"
+
     async def publish_dex_swap(self, event: dict) -> None:
-        """Publish confirmed Biatec swap calls and only independently matched transfer amounts."""
+        """Publish confirmed Biatec swaps with ASA branding and useful explorer actions."""
         if not self.channel_id:
             raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; swap alert remains queued")
+
         pool_app_id = int(event["pool_app_id"])
+        input_id = int(event.get("input_asset_id", 0))
+        output_id = int(event.get("output_asset_id", 0))
+        input_meta, output_meta = await __import__("asyncio").gather(
+            self._dex_asset_details(input_id),
+            self._dex_asset_details(output_id),
+        )
+        input_name = f"{input_meta['name']} ({input_meta['unit']})"
+        output_name = f"{output_meta['name']} ({output_meta['unit']})"
+        txid = str(event.get("txid") or "")
+        tx_url = f"https://allo.info/tx/{txid}" if txid else "https://allo.info"
+        pool_url = f"https://allo.info/application/{pool_app_id}"
+        input_url = f"https://allo.info/asset/{input_id}" if input_id else "https://allo.info/asset/0"
+        output_url = f"https://allo.info/asset/{output_id}" if output_id else "https://allo.info/asset/0"
+
+        confirmed_round = int(event.get("confirmed_round", 0))
         round_time = event.get("round_time")
-        time_text = str(round_time) if round_time is not None else "Unavailable"
-        text = (
-            "🔄 <b>Biatec CLAMM swap detected</b>\\n"
-            f"├ Pool application: <code>{pool_app_id}</code>\\n"
-            f"├ Transaction: <code>{_fmt(event.get('txid'))}</code>\\n"
-            f"├ Confirmed round: <code>{int(event['confirmed_round'])}</code>\\n"
-            f"├ Round timestamp: <code>{_fmt(time_text)}</code>\\n"
-            f"└ Sender: <code>{_fmt(event.get('sender'))}</code>\\n"
-        )
+        try:
+            from datetime import datetime, timezone
+            time_text = datetime.fromtimestamp(int(round_time), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC") if round_time is not None else "Unavailable"
+        except (TypeError, ValueError, OverflowError, OSError):
+            time_text = "Unavailable"
+
+        lines = [
+            "🔄 <b>Biatec CLAMM swap</b>",
+            f"🔁 <a href=\"{input_url}\">{_fmt(input_name)}</a> → <a href=\"{output_url}\">{_fmt(output_name)}</a>",
+        ]
         if event.get("amounts_verified"):
-            input_asset = "ALGO" if int(event["input_asset_id"]) == 0 else f"ASA {int(event['input_asset_id'])}"
-            output_asset = "ALGO" if int(event["output_asset_id"]) == 0 else f"ASA {int(event['output_asset_id'])}"
-            text += (
-                f"├ Input: <code>{int(event['input_amount'])}</code> {input_asset} (base units)\\n"
-                f"└ Output: <code>{int(event['output_amount'])}</code> {output_asset} (base units)\\n\\n"
-                "<i>Amounts are matched to the atomic-group input and pool inner output transfers. "
-                "No USD valuation or market volume is inferred.</i>"
-            )
+            input_amount = self._display_amount(int(event["input_amount"]), input_meta["decimals"])
+            output_amount = self._display_amount(int(event["output_amount"]), output_meta["decimals"])
+            lines.extend([
+                f"📤 Sold: <b>{_fmt(input_amount)}</b> {_fmt(input_meta['unit'])}",
+                f"📥 Received: <b>{_fmt(output_amount)}</b> {_fmt(output_meta['unit'])}",
+            ])
         else:
-            text += (
-                "\\n<i>Swap method call confirmed, but input/output transfers could not be "
-                "unambiguously matched. Amounts, USD value and market volume are unavailable.</i>"
+            lines.append("⚠️ Swap confirmed; transfer amounts could not be matched unambiguously.")
+        lines.extend([
+            "",
+            f"🏊 Pool: <a href=\"{pool_url}\"><code>{pool_app_id}</code></a>",
+            f"🧾 Transaction: <a href=\"{tx_url}\">View confirmed transaction</a>",
+            f"📍 Round: <code>{confirmed_round}</code>",
+            f"🕒 Time: <code>{_fmt(time_text)}</code>",
+            f"👤 Sender: <a href=\"https://allo.info/account/{html.escape(str(event.get('sender') or ''), quote=True)}\">View account</a>" if event.get("sender") else "👤 Sender: Unavailable",
+            "",
+            "<i>Amounts are shown only when the atomic-group input transfer and pool inner output transfer match. No USD value, price or market volume is inferred.</i>",
+        ])
+        caption = "\n".join(lines)
+        keyboard_rows = [
+            [
+                InlineKeyboardButton("🧾 View transaction", url=tx_url),
+                InlineKeyboardButton("🏊 View pool", url=pool_url),
+            ],
+            [
+                InlineKeyboardButton("🔎 Scan input token", callback_data=f"scan:{input_id}") if input_id else InlineKeyboardButton("🔎 Scan output token", callback_data=f"scan:{output_id}"),
+                InlineKeyboardButton("🔎 Scan output token", callback_data=f"scan:{output_id}") if output_id and input_id else InlineKeyboardButton("📊 Token explorer", url=output_url),
+            ],
+        ]
+        keyboard = InlineKeyboardMarkup(keyboard_rows)
+
+        # Prefer the received token's own logo, then the sold token's logo; use the
+        # committed AlgoScope fallback image only when neither ASA has usable artwork.
+        logo_url = None
+        for details in (output_meta, input_meta):
+            if details.get("url"):
+                logo_url = await self._asset_logo_url({"url": details["url"]})
+                if logo_url:
+                    break
+        fallback = "https://raw.githubusercontent.com/spanda6z/algoscope/main/assets/algoscope-fallback.jpg"
+        photo_url = logo_url or fallback
+        try:
+            await self.application.bot.send_photo(
+                chat_id=self.channel_id, photo=photo_url, caption=caption,
+                parse_mode=ParseMode.HTML, reply_markup=keyboard,
             )
-        await self.application.bot.send_message(
-            chat_id=self.channel_id, text=text, parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
+        except Exception:
+            log.warning("Could not attach a token/fallback logo to Biatec swap %s; sending linked text alert", txid, exc_info=True)
+            await self.application.bot.send_message(
+                chat_id=self.channel_id, text=caption, parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True, reply_markup=keyboard,
+            )
 
     async def run(self) -> None:
         await self.application.initialize()
