@@ -466,7 +466,12 @@ class AlgoScopeBot:
         if not self.channel_id:
             raise RuntimeError("TELEGRAM_CHANNEL_ID is not configured; swap alert remains queued")
 
-        pool_app_id = int(event["pool_app_id"])
+        protocol = str(event.get("protocol", "biatec_clamm"))
+        is_tinyman = protocol == "tinyman_v2"
+        pool_app_id = int(event.get("pool_app_id", 0))
+        pool_address = str(event.get("pool_address", ""))
+        if is_tinyman and not pool_address:
+            raise ValueError("Tinyman swap alert is missing its verified pool address")
         input_id = int(event.get("input_asset_id", 0))
         output_id = int(event.get("output_asset_id", 0))
         input_meta, output_meta = await __import__("asyncio").gather(
@@ -477,7 +482,12 @@ class AlgoScopeBot:
         output_name = f"{output_meta['name']} ({output_meta['unit']})"
         txid = str(event.get("txid") or "")
         tx_url = f"https://allo.info/tx/{txid}" if txid else "https://allo.info"
-        pool_url = f"https://allo.info/application/{pool_app_id}"
+        pool_url = (
+            f"https://allo.info/account/{pool_address}" if is_tinyman
+            else f"https://allo.info/application/{pool_app_id}"
+        )
+        pool_reference = pool_address if is_tinyman else str(pool_app_id)
+        protocol_label = "Tinyman V2" if is_tinyman else "Biatec CLAMM"
         input_url = f"https://allo.info/asset/{input_id}" if input_id else "https://allo.info/asset/0"
         output_url = f"https://allo.info/asset/{output_id}" if output_id else "https://allo.info/asset/0"
 
@@ -490,7 +500,7 @@ class AlgoScopeBot:
             time_text = "Unavailable"
 
         lines = [
-            "🔄 <b>Biatec CLAMM swap</b>",
+            f"🔄 <b>{protocol_label} swap</b>",
             f"🔁 <a href=\"{input_url}\">{_fmt(input_name)}</a> → <a href=\"{output_url}\">{_fmt(output_name)}</a>",
         ]
         if event.get("amounts_verified"):
@@ -504,7 +514,7 @@ class AlgoScopeBot:
             lines.append("⚠️ Swap confirmed; transfer amounts could not be matched unambiguously.")
         lines.extend([
             "",
-            f"🏊 Pool: <a href=\"{pool_url}\"><code>{pool_app_id}</code></a>",
+            f"🏊 Pool: <a href=\"{pool_url}\"><code>{html.escape(pool_reference)}</code></a>",
             f"🧾 Transaction: <a href=\"{tx_url}\">View confirmed transaction</a>",
             f"📍 Round: <code>{confirmed_round}</code>",
             f"🕒 Time: <code>{_fmt(time_text)}</code>",
@@ -547,7 +557,7 @@ class AlgoScopeBot:
                 parse_mode=ParseMode.HTML, reply_markup=keyboard,
             )
         except Exception:
-            log.warning("Could not attach a token/fallback logo to Biatec swap %s; sending linked text alert", txid, exc_info=True)
+            log.warning("Could not attach a token/fallback logo to %s swap %s; sending linked text alert", protocol_label, txid, exc_info=True)
             await self.application.bot.send_message(
                 chat_id=self.channel_id, text=caption, parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True, reply_markup=keyboard,
