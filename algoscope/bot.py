@@ -504,22 +504,28 @@ class AlgoScopeBot:
                 InlineKeyboardButton("🧾 View transaction", url=tx_url),
                 InlineKeyboardButton("🏊 View pool", url=pool_url),
             ],
-            [
-                InlineKeyboardButton("🔎 Scan input token", callback_data=f"scan:{input_id}") if input_id else InlineKeyboardButton("🔎 Scan output token", callback_data=f"scan:{output_id}"),
-                InlineKeyboardButton("🔎 Scan output token", callback_data=f"scan:{output_id}") if output_id and input_id else InlineKeyboardButton("📊 Token explorer", url=output_url),
-            ],
         ]
+        token_buttons = []
+        if input_id:
+            token_buttons.append(InlineKeyboardButton("🔎 Scan input token", callback_data=f"scan:{input_id}"))
+        if output_id and output_id != input_id:
+            token_buttons.append(InlineKeyboardButton("🔎 Scan output token", callback_data=f"scan:{output_id}"))
+        if token_buttons:
+            keyboard_rows.append(token_buttons)
         keyboard = InlineKeyboardMarkup(keyboard_rows)
 
-        # Prefer the received token's own logo, then the sold token's logo; use the
-        # committed AlgoScope fallback image only when neither ASA has usable artwork.
+        # Prefer a valid received-token image, then a valid sold-token image.
+        # _asset_logo_url() itself returns the AlgoScope fallback for missing or
+        # unsupported metadata, so don't mistake that fallback for token artwork.
+        fallback = "https://raw.githubusercontent.com/spanda6z/algoscope/main/assets/algoscope-fallback.jpg"
         logo_url = None
         for details in (output_meta, input_meta):
-            if details.get("url"):
-                logo_url = await self._asset_logo_url({"url": details["url"]})
-                if logo_url:
-                    break
-        fallback = "https://raw.githubusercontent.com/spanda6z/algoscope/main/assets/algoscope-fallback.jpg"
+            if not details.get("url"):
+                continue
+            candidate = await self._asset_logo_url({"url": details["url"]})
+            if candidate and candidate != fallback:
+                logo_url = candidate
+                break
         photo_url = logo_url or fallback
         try:
             await self.application.bot.send_photo(
