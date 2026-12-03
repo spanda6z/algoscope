@@ -115,3 +115,105 @@ def test_tinyman_storage_uses_address_key_not_fake_app_id(tmp_path):
     assert pending[0]["pool_address"] == "POOL_ADDRESS"
     storage.mark_tinyman_pool_announced("POOL_ADDRESS")
     assert storage.get_unannounced_tinyman_pools() == []
+
+
+
+def _b64(value: bytes) -> str:
+    return base64.b64encode(value).decode()
+
+
+@pytest.mark.asyncio
+async def test_tinyman_swap_requires_validator_call_group_input_and_inner_output():
+    address = pool_address(TINYMAN_MAINNET_VALIDATOR_APP_ID, 0, 123)
+    group = "GROUP_HASH"
+    sender = "TRADER_ADDRESS"
+    app_call = {
+        "id": "SWAP_TX_ID",
+        "tx-type": "appl",
+        "sender": sender,
+        "group": group,
+        "confirmed-round": 700,
+        "round-time": 123456,
+        "application-transaction": {
+            "application-id": TINYMAN_MAINNET_VALIDATOR_APP_ID,
+            "on-completion": "noop",
+            "application-args": [_b64(b"swap"), _b64(b"fixed-input"), _b64((1).to_bytes(8, "big"))],
+            "accounts": [address],
+            "foreign-assets": [0, 123],
+        },
+        "inner-txns": [{
+            "tx-type": "axfer",
+            "sender": address,
+            "asset-transfer-transaction": {
+                "asset-id": 123, "amount": 990, "receiver": sender,
+            },
+        }],
+    }
+    input_txn = {
+        "tx-type": "pay",
+        "sender": sender,
+        "group": group,
+        "payment-transaction": {"receiver": address, "amount": 1000},
+    }
+
+    class SwapIndexer(FakeIndexer):
+        async def get_application_transactions(self, app_id, min_round):
+            assert app_id == TINYMAN_MAINNET_VALIDATOR_APP_ID
+            assert min_round == 700
+            return [app_call]
+
+        async def get_account_transactions(self, pool_address_arg, min_round):
+            assert pool_address_arg == address
+            assert min_round == 700
+            return [input_txn]
+
+    adapter = TinymanV2Adapter("https://algod.invalid", "", SwapIndexer([]))
+    pool = {
+        "pool_address": address, "asset_a": 0, "asset_b": 123,
+    }
+    events = await adapter.discover_swaps(pool, 699)
+    assert len(events) == 1
+    event = events[0]
+    assert event["txid"] == "SWAP_TX_ID"
+    assert event["input_asset_id"] == 0
+    assert event["input_amount"] == 1000
+    assert event["output_asset_id"] == 123
+    assert event["output_amount"] == 990
+    assert event["amounts_verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_tinyman_swap_rejects_wrong_pool_and_ambiguous_input():
+    address = pool_address(TINYMAN_MAINNET_VALIDATOR_APP_ID, 0, 123)
+    sender = "TRADER_ADDRESS"
+    group = "GROUP_HASH"
+    app_call = {
+        "id": "SWAP_TX_ID", "tx-type": "appl", "sender": sender,
+        "group": group, "confirmed-round": 800,
+        "application-transaction": {
+            "application-id": TINYMAN_MAINNET_VALIDATOR_APP_ID,
+            "on-completion": "noop",
+            "application-args": [_b64(b"swap"), _b64(b"fixed-output")],
+            "accounts": ["OTHER_POOL"], "foreign-assets": [0, 123],
+        },
+        "inner-txns": [{
+            "tx-type": "axfer", "sender": address,
+            "asset-transfer-transaction": {"asset-id": 123, "amount": 500, "receiver": sender},
+        }],
+    }
+    input_txn = {
+        "tx-type": "pay", "sender": sender, "group": group,
+        "payment-transaction": {"receiver": address, "amount": 600},
+    }
+
+    class SwapIndexer(FakeIndexer):
+        async def get_application_transactions(self, app_id, min_round):
+            return [app_call]
+
+        async def get_account_transactions(self, pool_address_arg, min_round):
+            return [input_txn, dict(input_txn)]
+
+    adapter = TinymanV2Adapter("https://algod.invalid", "", SwapIndexer([]))
+    assert await adapter.discover_swaps(
+        {"pool_address": address, "asset_a": 0, "asset_b": 123}, 799
+    ) == []
