@@ -118,7 +118,8 @@ class BiatecPoolWatcher:
                 self.storage.set_setting(swap_cursor_key, str(latest))
         cursor = str(latest)
         self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
-        log.info("Initialized %s watcher at round %s with %s existing pools enrolled",\n                 self.adapter.name,
+        log.info("Initialized %s watcher at round %s with %s existing pools enrolled",
+                 self.adapter.name,
                  latest, len(existing_pools))
         return cursor
 
