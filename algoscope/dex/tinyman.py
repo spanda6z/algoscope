@@ -73,6 +73,8 @@ class TinymanV2Adapter(DexAdapter):
         self.validator_app_id = int(validator_app_id)
         self.timeout = timeout
         self.max_account_pages = max(1, int(max_account_pages))
+        self._swap_call_cache_round: int | None = None
+        self._swap_call_cache: list[dict[str, Any]] = []
 
     async def _algod_get(self, path: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=self.timeout, headers=self.algod_headers) as client:
@@ -146,17 +148,19 @@ class TinymanV2Adapter(DexAdapter):
         """
         pool_address_value = str(pool["pool_address"])
         asset_a, asset_b = int(pool["asset_a"]), int(pool["asset_b"])
-        app_calls = await self.indexer.get_application_transactions(
-            self.validator_app_id, int(since_round) + 1
-        )
-        pool_transactions = await self.indexer.get_account_transactions(
-            pool_address_value, int(since_round) + 1
-        )
-        events: list[dict[str, Any]] = []
+        since_round = int(since_round)
+        if self._swap_call_cache_round == since_round:
+            app_calls = self._swap_call_cache
+        else:
+            app_calls = await self.indexer.get_application_transactions(
+                self.validator_app_id, since_round + 1
+            )
+            self._swap_call_cache_round = since_round
+            self._swap_call_cache = app_calls
 
+        matching_calls: list[tuple[dict[str, Any], str]] = []
         for txn in app_calls:
-            confirmed_round = int(txn.get("confirmed-round", 0))
-            if confirmed_round <= int(since_round) or txn.get("tx-type") != "appl":
+            if int(txn.get("confirmed-round", 0)) <= since_round or txn.get("tx-type") != "appl":
                 continue
             app = txn.get("application-transaction", {})
             if int(app.get("application-id", 0)) != self.validator_app_id:
@@ -173,18 +177,24 @@ class TinymanV2Adapter(DexAdapter):
             swap_mode = decoded_args[1]
             if swap_mode not in (b"fixed-input", b"fixed-output"):
                 continue
-
-            named_pools = app.get("accounts", []) or []
-            foreign_assets = {int(value) for value in (app.get("foreign-assets", []) or [])}
-            if pool_address_value not in named_pools:
+            if pool_address_value not in (app.get("accounts", []) or []):
                 continue
+            foreign_assets = {int(value) for value in (app.get("foreign-assets", []) or [])}
             if not {asset_a, asset_b}.issubset(foreign_assets):
                 continue
+            matching_calls.append((txn, swap_mode.decode("ascii")))
+
+        if not matching_calls:
+            return []
+        pool_transactions = await self.indexer.get_account_transactions(
+            pool_address_value, since_round + 1
+        )
+        events: list[dict[str, Any]] = []
+        for txn, swap_mode in matching_calls:
             sender = str(txn.get("sender", ""))
             group_id = txn.get("group")
             if not sender or not group_id:
                 continue
-
             incoming = []
             for sibling in pool_transactions:
                 if sibling.get("group") != group_id:
@@ -217,7 +227,7 @@ class TinymanV2Adapter(DexAdapter):
                 "pool_address": pool_address_value,
                 "validator_app_id": self.validator_app_id,
                 "txid": str(txn.get("id", "")),
-                "confirmed_round": confirmed_round,
+                "confirmed_round": int(txn.get("confirmed-round", 0)),
                 "round_time": txn.get("round-time"),
                 "sender": sender,
                 "input_asset_id": int(input_transfer["asset_id"]),
@@ -225,7 +235,7 @@ class TinymanV2Adapter(DexAdapter):
                 "output_asset_id": int(outputs[0]["asset_id"]),
                 "output_amount": int(outputs[0]["amount"]),
                 "amounts_verified": True,
-                "swap_mode": swap_mode.decode("ascii"),
+                "swap_mode": swap_mode,
                 "evidence": (
                     "Tinyman V2 validator swap call names this pool and both assets; "
                     "unique atomic-group input transfer matches a unique pool inner output"
