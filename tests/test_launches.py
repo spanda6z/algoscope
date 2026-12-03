@@ -38,3 +38,38 @@ async def test_fresh_watcher_enrols_existing_pools_without_replaying_old_events(
 
 async def _append(target, value):
     target.append(value)
+
+
+@pytest.mark.asyncio
+async def test_swap_watcher_only_polls_its_own_protocol(tmp_path):
+    class Adapter:
+        name = "biatec_clamm"
+
+        def __init__(self):
+            self.seen = []
+
+        async def discover_swaps(self, pool, since_round):
+            self.seen.append(pool["protocol"])
+            return []
+
+        async def get_latest_round(self):
+            return 1000
+
+    storage = Storage(str(tmp_path / "multi-dex.db"))
+    storage.save_detected_pool({
+        "app_id": 9001, "protocol": "biatec_clamm", "created_round": 400,
+        "asset_a": 0, "asset_b": 1,
+    })
+    storage.save_detected_pool({
+        "app_id": 9002, "protocol": "pact", "created_round": 500,
+        "asset_a": 0, "asset_b": 2,
+    })
+    adapter = Adapter()
+    watcher = BiatecPoolWatcher(
+        adapter, storage, lambda event: _append([], event), 60,
+        publish_swap=lambda event: _append([], event),
+    )
+
+    await watcher._poll_swaps()
+
+    assert adapter.seen == ["biatec_clamm"]
