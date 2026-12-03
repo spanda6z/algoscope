@@ -51,18 +51,20 @@ Aggregators are not counted as separate liquidity venues; doing so would double-
 - Pact constant-product and NFT constant-product pool discovery from the official factory box registries, cross-checked against each pool's on-chain CONFIG and Indexer creation round.
 - Tinyman V2 pool discovery by deterministic official LogicSig address, validator opt-in, initialized pool-token state, and opt-in round.
 - Biatec swap-method monitoring for confirmed pool application calls.
+- Tinyman V2 swap detection from validator `swap` calls, with strict pool-account/asset matching, atomic-group input transfer verification, and matching pool inner-output verification.
 - Swap input/output amounts are published only when the atomic-group input transfer and pool inner output transfer can be matched unambiguously. Otherwise the alert reports the method call and leaves amounts unavailable.
 - Pool escrow snapshots are raw account holdings only; they are not protocol-adjusted reserves, liquidity depth, or USD TVL.
 - Durable pending announcements and per-pool round cursors are stored in SQLite. Production storage is mounted at `/data/algoscope.db` on a Railway persistent volume.
 - DEX monitoring is controlled by `DEX_MONITORING_ENABLED`; the production worker is configured with it enabled.
 
 ### Not yet available
-- Pact and Tinyman swap alerts are not yet enabled; their transaction-group parsers still require protocol-specific validation.
+- Pact swap alerts are not yet enabled; its transaction-group parser still requires protocol-specific validation.
+- Tinyman swap detection is implemented and test-covered, but live mainnet event delivery has not yet been independently verified.
 - Independently verified USD pricing, market cap, volume, liquidity depth, or pool reserve calculations.
 - Full swap decoding for all Biatec transaction patterns. Unmatched groups remain unverified and are never assigned guessed amounts.
 - Automated trading (out of scope for Release 1).
 
-A Telegram swap alert is evidence of a confirmed Biatec swap-method invocation. Amounts are stronger evidence only when the associated transfers match the same atomic group and pool escrow. Aggregators are not counted as independent venues.
+A Telegram swap alert is evidence of a confirmed protocol swap invocation. Amounts are published only when the associated user-to-pool transfer and pool-to-user inner transfer match the same atomic group. No USD value, price or market volume is inferred. Aggregators are not counted as independent venues.
 
 ## Quick start
 
@@ -98,6 +100,6 @@ See [.env.example](.env.example). The public bot should be added as an administr
 
 ## Deployment
 
-Designed for a persistent Railway worker. Mount a Railway volume at `/data` and set `DATABASE_PATH=/data/algoscope.db`; the production AlgoScope worker now has this mount. Configure `DEX_MONITORING_ENABLED=true` to run Biatec, Pact, and Tinyman V2 pool discovery plus Biatec swap polling. Deploy from the `main` branch. Do not commit `.env`, bot tokens, API keys, or database credentials.
+Designed for a persistent Railway worker. Mount a Railway volume at `/data` and set `DATABASE_PATH=/data/algoscope.db`; the production AlgoScope worker now has this mount. Configure `DEX_MONITORING_ENABLED=true` to run Biatec, Pact, and Tinyman V2 pool discovery plus Biatec and Tinyman V2 swap polling. Deploy from the `main` branch. Do not commit `.env`, bot tokens, API keys, or database credentials.
 
 The worker is a long-running process. Check the Railway deployment and runtime logs after changes; a successful image build alone does not prove the Telegram watcher is online.
