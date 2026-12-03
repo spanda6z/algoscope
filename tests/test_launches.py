@@ -74,3 +74,39 @@ async def test_swap_watcher_only_polls_its_own_protocol(tmp_path):
     await watcher._poll_swaps()
 
     assert adapter.seen == ["biatec_clamm"]
+
+
+
+@pytest.mark.asyncio
+async def test_tinyman_watcher_seeds_old_pools_but_keeps_new_race_event_pending(tmp_path):
+    from algoscope.launches import TinymanPoolWatcher
+
+    class Adapter:
+        name = "tinyman_v2"
+
+        async def get_latest_round(self):
+            return 1000
+
+        async def discover_pools(self, since_round):
+            assert since_round == 0
+            return [
+                {
+                    "pool_address": "OLD_POOL", "protocol": "tinyman_v2",
+                    "created_round": 900, "asset_a": 0, "asset_b": 1,
+                },
+                {
+                    "pool_address": "NEW_POOL", "protocol": "tinyman_v2",
+                    "created_round": 1001, "asset_a": 0, "asset_b": 2,
+                },
+            ]
+
+    storage = Storage(str(tmp_path / "tinyman.db"))
+    watcher = TinymanPoolWatcher(
+        Adapter(), storage, lambda event: _append([], event), 60,
+    )
+    cursor = await watcher._initialize()
+
+    assert cursor == "1000"
+    pending = storage.get_unannounced_tinyman_pools()
+    assert [item["pool_address"] for item in pending] == ["NEW_POOL"]
+    assert storage.get_setting("tinyman_v2_pool_cursor") == "1000"
