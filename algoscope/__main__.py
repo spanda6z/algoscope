@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 
 from dotenv import load_dotenv
 
@@ -9,6 +8,7 @@ from .bot import AlgoScopeBot
 from .config import Settings
 from .launches import AssetLaunchWatcher, BiatecPoolWatcher
 from .dex.biatec import BiatecClammAdapter
+from .dex.pact import PactPoolAdapter
 from .scanner import AssetScanner
 from .storage import Storage
 
@@ -28,14 +28,16 @@ async def main() -> None:
     storage = Storage(settings.database_path)
     indexer = AlgorandIndexer(settings.indexer_url, settings.indexer_token)
     scanner = AssetScanner(indexer, settings.max_holders_to_display, settings.holder_page_limit)
-    dex_adapter = None
+
+    biatec_adapter = None
     if settings.dex_monitoring_enabled:
-        dex_adapter = BiatecClammAdapter(
+        biatec_adapter = BiatecClammAdapter(
             settings.algod_url,
             settings.algod_token,
             indexer,
             settings.biatec_pool_provider_app_id,
         )
+
     bot = AlgoScopeBot(
         settings.telegram_bot_token,
         settings.telegram_channel_id,
@@ -43,34 +45,55 @@ async def main() -> None:
         scanner,
         storage,
         indexer,
-        dex_adapter=dex_adapter,
+        dex_adapter=biatec_adapter,
     )
-    watcher = AssetLaunchWatcher(indexer, storage, bot.publish_launch, settings.launch_poll_interval)
-    watcher_task = asyncio.create_task(watcher.run(), name="asa-launch-watcher")
-    dex_watcher = None
-    dex_task = None
+    asset_watcher = AssetLaunchWatcher(
+        indexer, storage, bot.publish_launch, settings.launch_poll_interval
+    )
+    watcher_tasks = [
+        asyncio.create_task(asset_watcher.run(), name="asa-launch-watcher")
+    ]
+    dex_watchers = []
+
     if settings.dex_monitoring_enabled:
-        dex_watcher = BiatecPoolWatcher(
-            dex_adapter, storage, bot.publish_dex_pool, settings.launch_poll_interval,
-            publish_swap=bot.publish_dex_swap,
+        dex_watchers.append((
+            BiatecPoolWatcher(
+                biatec_adapter, storage, bot.publish_dex_pool,
+                settings.launch_poll_interval, publish_swap=bot.publish_dex_swap,
+            ),
+            "biatec-pool-watcher",
+        ))
+        pact_adapter = PactPoolAdapter(
+            settings.algod_url, settings.algod_token, indexer,
         )
-        dex_task = asyncio.create_task(dex_watcher.run(), name="biatec-pool-watcher")
-        logging.info("Biatec DEX pool monitoring is enabled")
+        dex_watchers.append((
+            BiatecPoolWatcher(
+                pact_adapter, storage, bot.publish_dex_pool,
+                settings.launch_poll_interval,
+            ),
+            "pact-pool-watcher",
+        ))
+        for dex_watcher, task_name in dex_watchers:
+            watcher_tasks.append(asyncio.create_task(dex_watcher.run(), name=task_name))
+        logging.info(
+            "DEX pool monitoring enabled for Biatec CLAMM and Pact factory pools; "
+            "Pact swap alerts remain disabled until its transaction groups are validated"
+        )
     else:
-        logging.info("DEX monitoring disabled; set DEX_MONITORING_ENABLED=true to enable Biatec pool alerts")
+        logging.info(
+            "DEX monitoring disabled; set DEX_MONITORING_ENABLED=true to enable "
+            "Biatec and Pact pool alerts"
+        )
+
     try:
         await bot.run()
     finally:
-        watcher.stop()
-        watcher_task.cancel()
-        if dex_watcher is not None:
+        asset_watcher.stop()
+        for dex_watcher, _ in dex_watchers:
             dex_watcher.stop()
-        if dex_task is not None:
-            dex_task.cancel()
-        await asyncio.gather(
-            watcher_task, *( [dex_task] if dex_task is not None else [] ),
-            return_exceptions=True,
-        )
+        for task in watcher_tasks:
+            task.cancel()
+        await asyncio.gather(*watcher_tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":
