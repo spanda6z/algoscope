@@ -386,39 +386,53 @@ class AlgoScopeBot:
         protocol_label = {
             "biatec_clamm": "Biatec CLAMM",
             "pact": "Pact AMM",
+            "tinyman_v2": "Tinyman V2",
         }.get(protocol_key, protocol_key.replace("_", " ").title())
-        app_id = int(pool["app_id"])
         asset_a = int(pool["asset_a"])
         asset_b = int(pool["asset_b"])
-        pool_url = f"https://allo.info/application/{app_id}"
-        lines = [
-            f"🧩 <b>New {protocol_label} pool detected</b>",
-            f"└ <b>Pool application:</b> <a href=\"{pool_url}\"><code>{app_id}</code></a>",
-            "",
-            "📊 <b>Pool configuration</b>",
-            f"├ Asset A: <a href=\"https://allo.info/asset/{asset_a}\"><code>{asset_a}</code></a>",
-            f"├ Asset B: <a href=\"https://allo.info/asset/{asset_b}\"><code>{asset_b}</code></a>",
-        ]
-        if protocol_key == "biatec_clamm":
+        lines = [f"🧩 <b>New {protocol_label} pool detected</b>"]
+        if protocol_key == "tinyman_v2":
+            address = str(pool["pool_address"])
+            account_url = f"https://allo.info/account/{address}"
             lines.extend([
-                f"├ LP token: <code>{int(pool.get('lp_token_id', 0))}</code>",
-                f"├ Fee parameter: <code>{int(pool.get('fee', 0))}</code>",
-                f"├ Verification class: <code>{int(pool.get('verification_class', 0))}</code>",
+                f"└ <b>Pool account:</b> <a href=\"{account_url}\"><code>{address}</code></a>",
+                "",
+                "📊 <b>Pool configuration</b>",
+                f"├ Asset A: <a href=\"https://allo.info/asset/{asset_a}\"><code>{asset_a}</code></a>",
+                f"├ Asset B: <a href=\"https://allo.info/asset/{asset_b}\"><code>{asset_b}</code></a>",
+                f"├ Pool token: <a href=\"https://allo.info/asset/{int(pool.get('pool_token_asset_id', 0))}\"><code>{int(pool.get('pool_token_asset_id', 0))}</code></a>",
+                f"└ Validator app: <a href=\"https://allo.info/application/{int(pool['validator_app_id'])}\"><code>{int(pool['validator_app_id'])}</code></a>",
             ])
-        elif protocol_key == "pact":
+        else:
+            app_id = int(pool["app_id"])
+            pool_url = f"https://allo.info/application/{app_id}"
             lines.extend([
-                f"├ Fee: <code>{int(pool.get('fee_bps', 0))} bps</code>",
-                f"├ Pool version: <code>{int(pool.get('version', 0))}</code>",
-                f"└ Factory app: <code>{int(pool.get('factory_app_id', 0))}</code>",
+                f"└ <b>Pool application:</b> <a href=\"{pool_url}\"><code>{app_id}</code></a>",
+                "",
+                "📊 <b>Pool configuration</b>",
+                f"├ Asset A: <a href=\"https://allo.info/asset/{asset_a}\"><code>{asset_a}</code></a>",
+                f"├ Asset B: <a href=\"https://allo.info/asset/{asset_b}\"><code>{asset_b}</code></a>",
             ])
+            if protocol_key == "biatec_clamm":
+                lines.extend([
+                    f"├ LP token: <code>{int(pool.get('lp_token_id', 0))}</code>",
+                    f"├ Fee parameter: <code>{int(pool.get('fee', 0))}</code>",
+                    f"└ Verification class: <code>{int(pool.get('verification_class', 0))}</code>",
+                ])
+            elif protocol_key == "pact":
+                lines.extend([
+                    f"├ Fee: <code>{int(pool.get('fee_bps', 0))} bps</code>",
+                    f"├ Pool version: <code>{int(pool.get('version', 0))}</code>",
+                    f"└ Factory app: <code>{int(pool.get('factory_app_id', 0))}</code>",
+                ])
         lines.extend([
             f"└ Created at round: <code>{int(pool['created_round'])}</code>",
             "",
             f"🔍 <b>Verification:</b> {_fmt(pool.get('evidence', 'On-chain protocol evidence'))}",
             "",
-            "<i>Pool existence and configuration are checked against protocol registry/state and "
-            "Indexer creation round. This alert does not assert active liquidity, trading volume, "
-            "USD TVL, or token safety.</i>",
+            "<i>Pool existence and configuration are checked against protocol-specific "
+            "on-chain evidence and Indexer state. This alert does not assert active liquidity, "
+            "trading volume, USD TVL, or token safety.</i>",
         ])
         await self.application.bot.send_message(
             chat_id=self.channel_id, text="\n".join(lines), parse_mode=ParseMode.HTML,
