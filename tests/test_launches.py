@@ -30,8 +30,8 @@ async def test_fresh_watcher_enrols_existing_pools_without_replaying_old_events(
     cursor = await watcher._initialize_pool_monitoring()
 
     assert cursor == "9000"
-    assert storage.get_setting("biatec_pool_cursor") == "9000"
-    assert storage.get_setting("biatec_swap_cursor_9001") == "9000"
+    assert storage.get_setting("biatec_clamm_pool_cursor") == "9000"
+    assert storage.get_setting("biatec_clamm_swap_cursor_9001") == "9000"
     assert len(storage.get_detected_pools()) == 1
     assert storage.get_unannounced_pools() == []
     assert published == []
