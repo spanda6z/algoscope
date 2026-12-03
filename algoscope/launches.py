@@ -167,12 +167,14 @@ class BiatecPoolWatcher:
 
 
 class TinymanPoolWatcher:
-    """Poll Tinyman's validator opt-ins; persist pool addresses separately from app IDs."""
+    """Poll Tinyman V2 pool launches and strictly verified swap executions."""
 
-    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int):
+    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int,
+                 publish_swap: Publish | None = None):
         self.adapter = adapter
         self.storage = storage
         self.publish = publish
+        self.publish_swap = publish_swap
         self.interval = interval
         self._stopping = False
 
@@ -181,14 +183,40 @@ class TinymanPoolWatcher:
         existing = await self.adapter.discover_pools(0)
         for pool in existing:
             self.storage.save_detected_tinyman_pool(pool)
-            # A pool created after the sampled head must remain queued for announcement.
+            # Existing pools are enrolled without replaying historical launch alerts.
             if int(pool["created_round"]) <= latest:
                 self.storage.mark_tinyman_pool_announced(pool["pool_address"])
+            swap_key = f"{self.adapter.name}_swap_cursor_{pool['pool_address']}"
+            if self.storage.get_setting(swap_key) is None:
+                initial_cursor = latest if int(pool["created_round"]) <= latest else int(pool["created_round"]) - 1
+                self.storage.set_setting(swap_key, str(initial_cursor))
         cursor = str(latest)
         self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
         log.info("Initialized %s watcher at round %s with %s existing pools enrolled",
                  self.adapter.name, latest, len(existing))
         return cursor
+
+    async def _poll_swaps(self) -> None:
+        if self.publish_swap is None:
+            return
+        pools = self.storage.get_detected_tinyman_pools()
+        for pool in pools:
+            address = str(pool["pool_address"])
+            key = f"{self.adapter.name}_swap_cursor_{address}"
+            cursor = self.storage.get_setting(key)
+            if cursor is None:
+                cursor = str(max(0, int(pool["created_round"]) - 1))
+            events = await self.adapter.discover_swaps(pool, int(cursor))
+            for event in events:
+                self.storage.save_detected_tinyman_swap(event)
+            for pending in self.storage.get_unannounced_tinyman_swaps():
+                if str(pending["pool_address"]) != address:
+                    continue
+                await self.publish_swap(pending)
+                self.storage.mark_tinyman_swap_announced(str(pending["txid"]))
+            latest = await self.adapter.get_latest_round()
+            if latest >= int(cursor):
+                self.storage.set_setting(key, str(latest))
 
     async def run(self) -> None:
         key = f"{self.adapter.name}_pool_cursor"
@@ -209,6 +237,7 @@ class TinymanPoolWatcher:
                 for pending in self.storage.get_unannounced_tinyman_pools():
                     await self.publish(pending)
                     self.storage.mark_tinyman_pool_announced(pending["pool_address"])
+                await self._poll_swaps()
                 latest = await self.adapter.get_latest_round()
                 if latest >= int(cursor):
                     cursor = str(latest)
@@ -216,7 +245,7 @@ class TinymanPoolWatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("%s pool discovery or announcement failed", self.adapter.name)
+                log.exception("%s pool/swap discovery or announcement failed", self.adapter.name)
             await asyncio.sleep(self.interval)
 
     def stop(self) -> None:
