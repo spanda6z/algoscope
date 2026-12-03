@@ -74,6 +74,17 @@ class Storage:
                     details_json TEXT NOT NULL,
                     announced_at TEXT
                 );
+                CREATE TABLE IF NOT EXISTS detected_tinyman_swaps (
+                    txid TEXT PRIMARY KEY,
+                    pool_address TEXT NOT NULL,
+                    confirmed_round INTEGER NOT NULL,
+                    round_time INTEGER,
+                    sender TEXT,
+                    details_json TEXT NOT NULL,
+                    announced_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_detected_tinyman_swaps_pending
+                    ON detected_tinyman_swaps(announced_at, confirmed_round);
                 CREATE INDEX IF NOT EXISTS idx_detected_swaps_pending
                     ON detected_swaps(announced_at, confirmed_round);
                 CREATE TABLE IF NOT EXISTS watchlist (
@@ -255,4 +266,54 @@ class Storage:
             conn.execute(
                 "UPDATE detected_tinyman_pools SET announced_at=CURRENT_TIMESTAMP WHERE pool_address=?",
                 (str(pool_address),),
+            )
+
+
+    def get_detected_tinyman_pools(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM detected_tinyman_pools ORDER BY created_round, pool_address"
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item.update(json.loads(item.pop("details_json")))
+                result.append(item)
+            return result
+
+    def save_detected_tinyman_swap(self, event: dict[str, Any]) -> bool:
+        txid = str(event.get("txid", ""))
+        if not txid:
+            raise ValueError("Tinyman swap event must include a transaction ID")
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO detected_tinyman_swaps
+                   (txid, pool_address, confirmed_round, round_time, sender, details_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (txid, str(event["pool_address"]), int(event["confirmed_round"]),
+                 event.get("round_time"), str(event.get("sender", "")),
+                 json.dumps(event, sort_keys=True)),
+            )
+            return cur.rowcount == 1
+
+    def get_unannounced_tinyman_swaps(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM detected_tinyman_swaps
+                   WHERE announced_at IS NULL
+                   ORDER BY confirmed_round, txid LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item.update(json.loads(item.pop("details_json")))
+                result.append(item)
+            return result
+
+    def mark_tinyman_swap_announced(self, txid: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_tinyman_swaps SET announced_at=CURRENT_TIMESTAMP WHERE txid=?",
+                (str(txid),),
             )
