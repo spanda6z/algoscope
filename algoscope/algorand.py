@@ -112,3 +112,28 @@ class AlgorandIndexer:
                 if not next_token or not page:
                     break
         return assets, highest
+
+
+    async def get_accounts_opted_in_to_app(self, app_id: int, max_pages: int = 100) -> list[dict[str, Any]]:
+        """Return all accounts carrying local state for an application, following pagination."""
+        accounts: list[dict[str, Any]] = []
+        next_token = None
+        async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
+            for _ in range(max(1, int(max_pages))):
+                params: dict[str, Any] = {
+                    "application-id": int(app_id),
+                    "limit": 1000,
+                    "exclude": "all",
+                }
+                if next_token:
+                    params["next"] = next_token
+                response = await client.get(f"{self.base_url}/v2/accounts", params=params)
+                response.raise_for_status()
+                payload = response.json()
+                accounts.extend(payload.get("accounts", []))
+                next_token = payload.get("next-token")
+                if not next_token:
+                    return accounts
+        raise RuntimeError(
+            f"Indexer account pagination exceeded {max_pages} pages for application {app_id}"
+        )
