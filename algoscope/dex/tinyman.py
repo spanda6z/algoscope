@@ -6,7 +6,6 @@ published V2 LogicSig template and Indexer local state confirms validator opt-in
 import base64
 import hashlib
 import logging
-import struct
 from typing import Any
 
 import httpx
@@ -63,7 +62,7 @@ class TinymanV2Adapter(DexAdapter):
         algod_url: str,
         algod_token: str,
         indexer: Any,
-        validator_app_id: int = 1002541853,
+        validator_app_id: int = TINYMAN_MAINNET_VALIDATOR_APP_ID,
         timeout: float = 20.0,
         max_account_pages: int = 100,
     ):
