@@ -180,8 +180,9 @@ class TinymanPoolWatcher:
         latest = await self.adapter.get_latest_round()
         existing = await self.adapter.discover_pools(0)
         for pool in existing:
-            inserted = self.storage.save_detected_tinyman_pool(pool)
-            if inserted:
+            self.storage.save_detected_tinyman_pool(pool)
+            # A pool created after the sampled head must remain queued for announcement.
+            if int(pool["created_round"]) <= latest:
                 self.storage.mark_tinyman_pool_announced(pool["pool_address"])
         cursor = str(latest)
         self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
