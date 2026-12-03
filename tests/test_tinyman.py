@@ -217,3 +217,60 @@ async def test_tinyman_swap_rejects_wrong_pool_and_ambiguous_input():
     assert await adapter.discover_swaps(
         {"pool_address": address, "asset_a": 0, "asset_b": 123}, 799
     ) == []
+
+
+@pytest.mark.asyncio
+async def test_tinyman_swap_storage_and_watcher_publish_durably(tmp_path):
+    from algoscope.launches import TinymanPoolWatcher
+
+    storage = Storage(str(tmp_path / "tinyman-swaps.db"))
+    pool_address_value = pool_address(TINYMAN_MAINNET_VALIDATOR_APP_ID, 0, 123)
+    storage.save_detected_tinyman_pool({
+        "protocol": "tinyman_v2",
+        "pool_address": pool_address_value,
+        "created_round": 400,
+        "asset_a": 0,
+        "asset_b": 123,
+    })
+    event = {
+        "protocol": "tinyman_v2",
+        "pool_address": pool_address_value,
+        "txid": "TINYSWAPTX",
+        "confirmed_round": 501,
+        "sender": "TRADER",
+        "input_asset_id": 0,
+        "input_amount": 1000,
+        "output_asset_id": 123,
+        "output_amount": 990,
+        "amounts_verified": True,
+    }
+    assert storage.save_detected_tinyman_swap(event) is True
+    assert storage.save_detected_tinyman_swap(event) is False
+    assert storage.get_unannounced_tinyman_swaps()[0]["txid"] == "TINYSWAPTX"
+
+    class Adapter:
+        name = "tinyman_v2"
+
+        async def get_latest_round(self):
+            return 600
+
+        async def discover_swaps(self, pool, since_round):
+            assert pool["pool_address"] == pool_address_value
+            assert since_round == 400
+            return [event]
+
+    published = []
+
+    async def publish(value):
+        published.append(value)
+
+    watcher = TinymanPoolWatcher(
+        Adapter(), storage, publish, 60, publish_swap=publish,
+    )
+    storage.set_setting(f"tinyman_v2_swap_cursor_{pool_address_value}", "400")
+    await watcher._poll_swaps()
+
+    assert len(published) == 1
+    assert published[0]["txid"] == "TINYSWAPTX"
+    assert storage.get_unannounced_tinyman_swaps() == []
+    assert storage.get_setting(f"tinyman_v2_swap_cursor_{pool_address_value}") == "600"
