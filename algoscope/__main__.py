@@ -6,9 +6,10 @@ from dotenv import load_dotenv
 from .algorand import AlgorandIndexer
 from .bot import AlgoScopeBot
 from .config import Settings
-from .launches import AssetLaunchWatcher, BiatecPoolWatcher
+from .launches import AssetLaunchWatcher, BiatecPoolWatcher, TinymanPoolWatcher
 from .dex.biatec import BiatecClammAdapter
 from .dex.pact import PactPoolAdapter
+from .dex.tinyman import TinymanV2Adapter
 from .scanner import AssetScanner
 from .storage import Storage
 
@@ -54,6 +55,7 @@ async def main() -> None:
         asyncio.create_task(asset_watcher.run(), name="asa-launch-watcher")
     ]
     dex_watchers = []
+    tinyman_watcher = None
 
     if settings.dex_monitoring_enabled:
         dex_watchers.append((
@@ -75,14 +77,24 @@ async def main() -> None:
         ))
         for dex_watcher, task_name in dex_watchers:
             watcher_tasks.append(asyncio.create_task(dex_watcher.run(), name=task_name))
+        tinyman_adapter = TinymanV2Adapter(
+            settings.algod_url, settings.algod_token, indexer,
+        )
+        tinyman_watcher = TinymanPoolWatcher(
+            tinyman_adapter, storage, bot.publish_dex_pool,
+            settings.launch_poll_interval,
+        )
+        watcher_tasks.append(asyncio.create_task(
+            tinyman_watcher.run(), name="tinyman-v2-pool-watcher"
+        ))
         logging.info(
-            "DEX pool monitoring enabled for Biatec CLAMM and Pact factory pools; "
-            "Pact swap alerts remain disabled until its transaction groups are validated"
+            "DEX pool monitoring enabled for Biatec CLAMM, Pact factory pools, and Tinyman V2 LogicSig pools; "
+            "Pact and Tinyman swap alerts remain disabled until their transaction groups are validated"
         )
     else:
         logging.info(
             "DEX monitoring disabled; set DEX_MONITORING_ENABLED=true to enable "
-            "Biatec and Pact pool alerts"
+            "Biatec, Pact, and Tinyman V2 pool alerts"
         )
 
     try:
@@ -91,6 +103,8 @@ async def main() -> None:
         asset_watcher.stop()
         for dex_watcher, _ in dex_watchers:
             dex_watcher.stop()
+        if tinyman_watcher is not None:
+            tinyman_watcher.stop()
         for task in watcher_tasks:
             task.cancel()
         await asyncio.gather(*watcher_tasks, return_exceptions=True)
