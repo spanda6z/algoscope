@@ -214,7 +214,6 @@ class TinymanPoolWatcher:
                     continue
                 await self.publish_swap(pending)
                 self.storage.mark_tinyman_swap_announced(str(pending["txid"]))
-            latest = await self.adapter.get_latest_round()
             if latest >= int(cursor):
                 self.storage.set_setting(key, str(latest))
 
