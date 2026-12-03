@@ -120,3 +120,57 @@ async def test_swap_without_token_art_uses_algoscope_fallback(monkeypatch):
 
     assert telegram.photos[0]["photo"] == FALLBACK
     assert "could not be matched unambiguously" in telegram.photos[0]["caption"]
+
+
+class FakeScanMessage:
+    def __init__(self):
+        self.photos = []
+        self.texts = []
+
+    async def reply_photo(self, **kwargs):
+        self.photos.append(kwargs)
+
+    async def reply_text(self, *args, **kwargs):
+        self.texts.append((args, kwargs))
+
+
+@pytest.mark.asyncio
+async def test_scan_always_sends_logo_card_and_clickable_report_actions():
+    bot, _ = _bot()
+
+    class Scanner:
+        async def scan(self, asset_id):
+            return {
+                "name": "Example Token",
+                "unit_name": "EX",
+                "url": "https://cdn.example/token.png",
+                "creator": "CREATOR",
+                "total": "1,000,000",
+                "decimals": 2,
+                "holder_page_count": 3,
+                "holder_page_limit": 1000,
+                "top_holder_concentration_page": 42.0,
+                "holder_data_note": "One page of observed balances only.",
+                "manager": "None / renounced",
+                "freeze": "None / renounced",
+                "clawback": "None / renounced",
+            }
+
+    bot.scanner = Scanner()
+    message = FakeScanMessage()
+    await bot._send_scan(message, 777)
+
+    assert len(message.photos) == 1
+    assert message.photos[0]["photo"] == "https://cdn.example/token.png"
+    assert "ASA 777" in message.photos[0]["caption"]
+    assert len(message.texts) == 1
+    report_text = message.texts[0][0][0]
+    assert "https://allo.info/asset/777" in report_text
+    assert "https://allo.info/account/CREATOR" in report_text
+
+    keyboard = message.photos[0]["reply_markup"]
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    assert any(button.url == "https://allo.info/asset/777" for button in buttons)
+    assert {button.callback_data for button in buttons if button.callback_data} >= {
+        "holders:777", "security:777", "scan:777"
+    }
