@@ -85,7 +85,7 @@ class BiatecPoolWatcher:
             return
         for pool in self.storage.get_detected_pools():
             app_id = int(pool["app_id"])
-            key = f"biatec_swap_cursor_{app_id}"
+            key = f"{self.adapter.name}_swap_cursor_{app_id}"
             cursor = self.storage.get_setting(key)
             if cursor is None:
                 cursor = str(max(0, int(pool["created_round"]) - 1))
@@ -113,17 +113,17 @@ class BiatecPoolWatcher:
             inserted = self.storage.save_detected_pool(pool)
             if inserted:
                 self.storage.mark_pool_announced(app_id)
-            swap_cursor_key = f"biatec_swap_cursor_{app_id}"
+            swap_cursor_key = f"{self.adapter.name}_swap_cursor_{app_id}"
             if self.storage.get_setting(swap_cursor_key) is None:
                 self.storage.set_setting(swap_cursor_key, str(latest))
         cursor = str(latest)
-        self.storage.set_setting("biatec_pool_cursor", cursor)
+        self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
         log.info("Initialized Biatec watcher at round %s with %s existing pools enrolled",
                  latest, len(existing_pools))
         return cursor
 
     async def run(self) -> None:
-        cursor = self.storage.get_setting("biatec_pool_cursor")
+        cursor = self.storage.get_setting(f"{self.adapter.name}_pool_cursor")
         while cursor is None and not self._stopping:
             try:
                 cursor = await self._initialize_pool_monitoring()
@@ -149,7 +149,7 @@ class BiatecPoolWatcher:
                 latest = await self.adapter.get_latest_round()
                 if latest >= int(cursor):
                     cursor = str(latest)
-                    self.storage.set_setting("biatec_pool_cursor", cursor)
+                    self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
             except asyncio.CancelledError:
                 raise
             except Exception:
