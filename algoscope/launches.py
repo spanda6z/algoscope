@@ -163,3 +163,60 @@ class BiatecPoolWatcher:
 
     def stop(self) -> None:
         self._stopping = True
+
+
+
+class TinymanPoolWatcher:
+    """Poll Tinyman's validator opt-ins; persist pool addresses separately from app IDs."""
+
+    def __init__(self, adapter, storage: Storage, publish: Publish, interval: int):
+        self.adapter = adapter
+        self.storage = storage
+        self.publish = publish
+        self.interval = interval
+        self._stopping = False
+
+    async def _initialize(self) -> str:
+        latest = await self.adapter.get_latest_round()
+        existing = await self.adapter.discover_pools(0)
+        for pool in existing:
+            inserted = self.storage.save_detected_tinyman_pool(pool)
+            if inserted:
+                self.storage.mark_tinyman_pool_announced(pool["pool_address"])
+        cursor = str(latest)
+        self.storage.set_setting(f"{self.adapter.name}_pool_cursor", cursor)
+        log.info("Initialized %s watcher at round %s with %s existing pools enrolled",
+                 self.adapter.name, latest, len(existing))
+        return cursor
+
+    async def run(self) -> None:
+        key = f"{self.adapter.name}_pool_cursor"
+        cursor = self.storage.get_setting(key)
+        while cursor is None and not self._stopping:
+            try:
+                cursor = await self._initialize()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Could not initialize %s watcher; retrying", self.adapter.name)
+                await asyncio.sleep(self.interval)
+
+        while not self._stopping:
+            try:
+                for pool in await self.adapter.discover_pools(int(cursor)):
+                    self.storage.save_detected_tinyman_pool(pool)
+                for pending in self.storage.get_unannounced_tinyman_pools():
+                    await self.publish(pending)
+                    self.storage.mark_tinyman_pool_announced(pending["pool_address"])
+                latest = await self.adapter.get_latest_round()
+                if latest >= int(cursor):
+                    cursor = str(latest)
+                    self.storage.set_setting(key, cursor)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("%s pool discovery or announcement failed", self.adapter.name)
+            await asyncio.sleep(self.interval)
+
+    def stop(self) -> None:
+        self._stopping = True
