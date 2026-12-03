@@ -111,7 +111,14 @@ class PactPoolAdapter(DexAdapter):
             if pinned_round is None and payload.get("round") is not None:
                 pinned_round = int(payload["round"])
             for box in payload.get("boxes", []):
-                decoded = decode_factory_pool_box(box.get("name", ""), box.get("value", ""))
+                box_name = box.get("name", "")
+                if not box_name:
+                    continue
+                # Algod's boxes listing returns names only; read each box value separately.
+                box_payload = await self._algod_get(
+                    f"/v2/applications/{factory_id}/box", {"name": box_name}
+                )
+                decoded = decode_factory_pool_box(box_name, box_payload.get("value", ""))
                 if decoded:
                     pools.append({**decoded, "factory_app_id": factory_id})
             next_token = payload.get("next-token") or payload.get("next")
