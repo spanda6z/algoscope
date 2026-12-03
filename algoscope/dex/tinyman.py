@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from .base import DexAdapter
+from .biatec import _inner_transactions, _transfer
 
 log = logging.getLogger(__name__)
 
@@ -137,5 +138,97 @@ class TinymanV2Adapter(DexAdapter):
         return sorted(found.values(), key=lambda item: (item["created_round"], item["pool_address"]))
 
     async def discover_swaps(self, pool: dict[str, Any], since_round: int) -> list[dict[str, Any]]:
-        """Swap decoding remains disabled pending strict V2 atomic-group validation."""
-        return []
+        """Detect Tinyman V2 swaps and verify atomic-group input/output execution.
+
+        The validator application call must explicitly name this pool and both pool
+        assets. A unique user-to-pool outer transfer and a unique pool-to-user inner
+        transfer of the opposite asset are required before amounts are trusted.
+        """
+        pool_address_value = str(pool["pool_address"])
+        asset_a, asset_b = int(pool["asset_a"]), int(pool["asset_b"])
+        app_calls = await self.indexer.get_application_transactions(
+            self.validator_app_id, int(since_round) + 1
+        )
+        pool_transactions = await self.indexer.get_account_transactions(
+            pool_address_value, int(since_round) + 1
+        )
+        events: list[dict[str, Any]] = []
+
+        for txn in app_calls:
+            confirmed_round = int(txn.get("confirmed-round", 0))
+            if confirmed_round <= int(since_round) or txn.get("tx-type") != "appl":
+                continue
+            app = txn.get("application-transaction", {})
+            if int(app.get("application-id", 0)) != self.validator_app_id:
+                continue
+            if app.get("on-completion", "noop") not in ("noop", 0, "0"):
+                continue
+            args = app.get("application-args", []) or []
+            try:
+                decoded_args = [base64.b64decode(arg, validate=True) for arg in args]
+            except (ValueError, TypeError):
+                continue
+            if len(decoded_args) < 2 or decoded_args[0] != b"swap":
+                continue
+            swap_mode = decoded_args[1]
+            if swap_mode not in (b"fixed-input", b"fixed-output"):
+                continue
+
+            named_pools = app.get("accounts", []) or []
+            foreign_assets = {int(value) for value in (app.get("foreign-assets", []) or [])}
+            if pool_address_value not in named_pools:
+                continue
+            if not {asset_a, asset_b}.issubset(foreign_assets):
+                continue
+            sender = str(txn.get("sender", ""))
+            group_id = txn.get("group")
+            if not sender or not group_id:
+                continue
+
+            incoming = []
+            for sibling in pool_transactions:
+                if sibling.get("group") != group_id:
+                    continue
+                transfer = _transfer(sibling)
+                if (transfer and transfer["sender"] == sender
+                        and transfer["receiver"] == pool_address_value
+                        and transfer["asset_id"] in (asset_a, asset_b)
+                        and int(transfer["amount"]) > 0):
+                    incoming.append(transfer)
+            if len(incoming) != 1:
+                continue
+
+            input_transfer = incoming[0]
+            output_asset_id = asset_b if input_transfer["asset_id"] == asset_a else asset_a
+            outputs = []
+            for inner in _inner_transactions(txn):
+                transfer = _transfer(inner)
+                if (transfer and transfer["sender"] == pool_address_value
+                        and transfer["receiver"] == sender
+                        and transfer["asset_id"] == output_asset_id
+                        and int(transfer["amount"]) > 0):
+                    outputs.append(transfer)
+            if len(outputs) != 1:
+                continue
+
+            events.append({
+                "event_type": "swap",
+                "protocol": self.name,
+                "pool_address": pool_address_value,
+                "validator_app_id": self.validator_app_id,
+                "txid": str(txn.get("id", "")),
+                "confirmed_round": confirmed_round,
+                "round_time": txn.get("round-time"),
+                "sender": sender,
+                "input_asset_id": int(input_transfer["asset_id"]),
+                "input_amount": int(input_transfer["amount"]),
+                "output_asset_id": int(outputs[0]["asset_id"]),
+                "output_amount": int(outputs[0]["amount"]),
+                "amounts_verified": True,
+                "swap_mode": swap_mode.decode("ascii"),
+                "evidence": (
+                    "Tinyman V2 validator swap call names this pool and both assets; "
+                    "unique atomic-group input transfer matches a unique pool inner output"
+                ),
+            })
+        return sorted(events, key=lambda item: (item["confirmed_round"], item["txid"]))
