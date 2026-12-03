@@ -82,14 +82,14 @@ async def main() -> None:
         )
         tinyman_watcher = TinymanPoolWatcher(
             tinyman_adapter, storage, bot.publish_dex_pool,
-            settings.launch_poll_interval,
+            settings.launch_poll_interval, publish_swap=bot.publish_dex_swap,
         )
         watcher_tasks.append(asyncio.create_task(
             tinyman_watcher.run(), name="tinyman-v2-pool-watcher"
         ))
         logging.info(
             "DEX pool monitoring enabled for Biatec CLAMM, Pact factory pools, and Tinyman V2 LogicSig pools; "
-            "Pact and Tinyman swap alerts remain disabled until their transaction groups are validated"
+            "Pact swap alerts remain disabled until its transaction groups are validated; Tinyman V2 swap alerts use verified atomic-group transfers"
         )
     else:
         logging.info(
