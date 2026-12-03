@@ -123,7 +123,6 @@ class AlgorandIndexer:
                 params: dict[str, Any] = {
                     "application-id": int(app_id),
                     "limit": 1000,
-                    "exclude": "all",
                 }
                 if next_token:
                     params["next"] = next_token
