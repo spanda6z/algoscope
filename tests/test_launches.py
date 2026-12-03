@@ -5,6 +5,7 @@ from algoscope.storage import Storage
 
 
 class ExistingPoolAdapter:
+    name = "biatec_clamm"
     async def get_latest_round(self):
         return 9000
 
