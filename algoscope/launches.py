@@ -100,7 +100,6 @@ class BiatecPoolWatcher:
                     continue
                 await self.publish_swap(pending)
                 self.storage.mark_swap_announced(str(pending["txid"]))
-            latest = await self.adapter.get_latest_round()
             if latest >= int(cursor):
                 self.storage.set_setting(key, str(latest))
 
@@ -200,6 +199,7 @@ class TinymanPoolWatcher:
         if self.publish_swap is None:
             return
         pools = self.storage.get_detected_tinyman_pools()
+        latest = await self.adapter.get_latest_round()
         for pool in pools:
             address = str(pool["pool_address"])
             key = f"{self.adapter.name}_swap_cursor_{address}"
