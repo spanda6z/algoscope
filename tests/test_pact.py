@@ -85,3 +85,30 @@ async def test_pact_skips_factory_box_when_pool_state_disagrees():
 
     adapter._algod_get = fake_algod_get
     assert await adapter.discover_pools(0) == []
+
+
+@pytest.mark.asyncio
+async def test_factory_listing_reads_each_box_value_from_algod():
+    name, value = _factory_box()
+    adapter = PactPoolAdapter(
+        "https://algod.invalid", "", FakeIndexer(), factory_ids=(100,),
+    )
+    calls = []
+
+    async def fake_algod_get(path, params=None):
+        calls.append((path, params))
+        if path.endswith("/boxes"):
+            return {"round": 700, "boxes": [{"name": name}]}
+        if path.endswith("/box"):
+            return {"value": value}
+        raise AssertionError(path)
+
+    adapter._algod_get = fake_algod_get
+    pools = await adapter._factory_pools(100)
+
+    assert pools == [{
+        "app_id": 9001, "asset_a": 0, "asset_b": 123,
+        "fee_bps": 30, "version": 1, "factory_app_id": 100,
+    }]
+    assert calls[1][0] == "/v2/applications/100/box"
+    assert calls[1][1] == {"name": name}
