@@ -66,6 +66,14 @@ class Storage:
                     details_json TEXT NOT NULL,
                     announced_at TEXT
                 );
+                CREATE TABLE IF NOT EXISTS detected_tinyman_pools (
+                    pool_address TEXT PRIMARY KEY,
+                    created_round INTEGER NOT NULL,
+                    asset_a INTEGER NOT NULL,
+                    asset_b INTEGER NOT NULL,
+                    details_json TEXT NOT NULL,
+                    announced_at TEXT
+                );
                 CREATE INDEX IF NOT EXISTS idx_detected_swaps_pending
                     ON detected_swaps(announced_at, confirmed_round);
                 CREATE TABLE IF NOT EXISTS watchlist (
@@ -212,3 +220,39 @@ class Storage:
                 "SELECT * FROM detected_assets ORDER BY asset_id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(row) for row in rows]
+
+
+    def save_detected_tinyman_pool(self, pool: dict[str, Any]) -> bool:
+        """Persist a Tinyman pool by its LogicSig address, not a fabricated app ID."""
+        details = dict(pool)
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO detected_tinyman_pools
+                   (pool_address, created_round, asset_a, asset_b, details_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (str(pool["pool_address"]), int(pool["created_round"]),
+                 int(pool["asset_a"]), int(pool["asset_b"]),
+                 json.dumps(details, sort_keys=True)),
+            )
+            return cur.rowcount == 1
+
+    def get_unannounced_tinyman_pools(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM detected_tinyman_pools
+                   WHERE announced_at IS NULL ORDER BY created_round, pool_address LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item.update(json.loads(item.pop("details_json")))
+                result.append(item)
+            return result
+
+    def mark_tinyman_pool_announced(self, pool_address: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_tinyman_pools SET announced_at=CURRENT_TIMESTAMP WHERE pool_address=?",
+                (str(pool_address),),
+            )
